@@ -40,6 +40,114 @@ function explicitEight(balls, cueAt, extra) {
     players: [{ id: 'p1', name: 'A' }, { id: 'p2', name: 'B' }] }, extra || {});
 }
 
+function sidePocket(ruleset, balls, extra) {
+  return Rules.createGame(Object.assign({
+    seed: 17, ruleset, layout: 'explicit', balls, cueAt: { x: 0, y: 0.02 }, shotLimit: 8
+  }, extra));
+}
+
+section('9-ball: diamond rack, legal first contact, the 9 wins or is spotted on a foul', () => {
+  const cfg = Content.practiceConfig('match-nine', 17);
+  const rack = Rules.createGame(cfg);
+  eq(rack.balls.length, 10, 'diamond has nine objects and the cue ball');
+  eq(rack.balls[1].n, 1, '1 leads the diamond');
+  eq(rack.balls[5].n, 9, '9 sits in the middle');
+  eq(Rules.legalTargets(rack).join(','), '1', 'only the lowest is legal first');
+  const wrong = sidePocket('nineball', [{ n: 1, x: -0.65, y: -0.3 }, { n: 9, x: 0, y: 0.3 }]);
+  const foul = shoot(wrong, 1571, 450);
+  eq(foul.meta.firstContact, 9, 'the shot contacts the 9 before the 1');
+  eq(foul.meta.potted.includes(9), true, 'the 9 drops on that shot');
+  eq(foul.state.terminal, null, 'a fouled 9 does not win');
+  eq(foul.state.balls.find((b) => b.n === 9).potted, false, 'the 9 is spotted back on the table');
+  eq(foul.state.current, 1, 'the opponent takes over');
+  eq(foul.state.ballInHand, true, 'the opponent receives ball in hand');
+  wrong.balls.find((b) => b.n === 1).potted = true;
+  const win = shoot(wrong, 1571, 450);
+  eq(win.state.terminal.reason, Rules.TERMINAL.NINE_DONE, 'same shot wins once 9 is lowest');
+  eq(win.state.terminal.winner, 'p1', 'credit the shooter');
+});
+
+section('straight pool: points roll over through a fourteen-ball rerack', () => {
+  const cfg = Content.practiceConfig('match-straight', 17);
+  const state = Rules.createGame(cfg);
+  state.balls.forEach((b) => {
+    if (b.n === 0) { b.x = 0; b.y = 0.02; }
+    else if (b.n === 1) { b.x = 0; b.y = 0.30; }
+    else if (b.n === 2) { b.x = -0.8; b.y = -0.35; }
+    else b.potted = true;
+  });
+  state.players[0].points = 13;
+  const result = shoot(state, 1571, 450);
+  eq(result.state.players[0].points, 14, 'one point for a legal pot');
+  eq(result.state.current, 0, 'successful player holds the turn');
+  eq(result.state.variants.rack, 2, 'the 14 potted balls return');
+  eq(Rules.remainingTargets(result.state), 15, 'fifteenth ball plus a new rack');
+  eq(result.state.balls.find((b) => b.n === 2).x, -0.8, 'fifteenth ball stays in play');
+  eq(result.state.balls.map((b) => b.n).join(','), state.balls.map((b) => b.n).join(','), 'trace order survives a rerack');
+  const goal = Rules.clone(state);
+  goal.players[0].points = 19;
+  const winning = shoot(goal, 1571, 450);
+  eq(winning.state.terminal.reason, Rules.TERMINAL.STRAIGHT_DONE, 'shooting the 20th point wins');
+  eq(winning.state.terminal.winner, 'p1', 'winning player identified');
+});
+
+section('Killer: one shot per turn, misses use lives, last player wins', () => {
+  let state = sidePocket('killer', [{ n: 1, x: 0, y: 0.3 }, { n: 2, x: 0.8, y: -0.35 }], { lives: 2 });
+  const pot = shoot(state, 1571, 450);
+  eq(pot.state.players[0].lives, 2, 'a legal pot keeps lives');
+  eq(pot.state.current, 1, 'one shot only even after a pot');
+  state = pot.state;
+  for (let i = 0; i < 3; i++) {
+    if (state.ballInHand) state = Rules.applyCommand(state, { type: 'place', x: -550, y: 0 }).state;
+    state = shoot(state, 3142, 220).state;
+  }
+  eq(state.players[1].lives, 0, 'failed shots spend lives');
+  eq(state.players[0].lives, 1, 'opponent only missed once');
+  eq(state.terminal.reason, Rules.TERMINAL.KILLER_DONE, 'play ends with one survivor');
+  eq(state.terminal.winner, 'p1', 'last player wins');
+});
+
+section('3-ball: short rack, named ball last and eight-shot limit', () => {
+  const cfg = Content.practiceConfig('solo-three', 17);
+  eq(Rules.createGame(cfg).balls.length, 4, 'short rack has exactly three objects');
+  eq(Rules.createGame(cfg).shotsLeft, 8, 'eight strokes');
+  const state = sidePocket('threeball', [{ n: 1, x: -0.6, y: -0.3 }, { n: 3, x: 0, y: 0.3 }]);
+  eq(Rules.legalTargets(state).join(','), '1', 'the 3 is left until last');
+  const early = shoot(state, 1571, 450);
+  eq(early.state.shotsLeft, 7, 'a foul uses a shot');
+  eq(early.state.balls.find((b) => b.n === 3).potted, false, 'the 3 returns when dropped early');
+  state.balls.find((b) => b.n === 1).potted = true;
+  const won = shoot(state, 1571, 450);
+  eq(won.state.terminal.reason, Rules.TERMINAL.THREE_DONE, 'a legal 3 clears the rack and wins');
+  state.shotsLeft = 1;
+  const loss = shoot(state, 3142, 220);
+  eq(loss.state.terminal.reason, Rules.TERMINAL.SHOTS, 'finishes when the shots run out');
+});
+
+section('swerve: a high hit with side spin curves the cue ball before it touches anything', () => {
+  const table = () => Rules.createGame(explicitClear([{ n: 1, x: 0.9, y: 0.4 }], { x: -0.5, y: 0 }));
+  const cueY = (res) => res.trace.frames[30][1]; // cue ball y after 0.5 s, still short of any cushion
+  const cueX = (res) => res.trace.frames[30][0];
+  const straight = shoot(table(), 0, 400, 0, 0);
+  const sideOnly = shoot(table(), 0, 400, 0, 80);
+  const lowSide = shoot(table(), 0, 400, 30, 80);
+  const right = shoot(table(), 0, 400, 80, 80);
+  const left = shoot(table(), 0, 400, 80, -80);
+  const follow = shoot(table(), 0, 400, 80, 0);
+  eq(cueY(straight), 0, 'no spin rolls dead straight');
+  eq(cueY(sideOnly), 0, 'side spin alone does nothing until a cushion');
+  eq(cueY(lowSide), 0, 'a low hit with side spin does not swerve');
+  eq(cueY(follow), 0, 'follow alone does not swerve');
+  ok(cueY(right) < -0.02, 'follow with right side bends the path to the right of travel (got ' + cueY(right) + ')');
+  ok(cueY(left) > 0.02, 'follow with left side bends it to the left (got ' + cueY(left) + ')');
+  eq(cueY(right), -cueY(left), 'left and right swerve mirror each other');
+  eq(right.meta.swerved, true, 'the shot reports a swerve');
+  eq(straight.meta.swerved, false, 'a plain shot reports none');
+  ok(cueX(right) < cueX(straight), 'the curve costs some forward distance');
+  const again = shoot(table(), 0, 400, 80, 80);
+  eq(Rules.hashState(again.state), Rules.hashState(right.state), 'a swerved shot replays identically');
+});
+
 // ---------------------------------------------------------------- rng ------
 section('rng: determinism', () => {
   const a = RNG.create(42), b = RNG.create(42);
@@ -319,6 +427,68 @@ section('rules: serialization', () => {
 });
 
 // ------------------------------------------------------------- replay ------
+section('checkpoint rack: called pots, full reset, and replay through a restart', () => {
+  const Session = require('../js/session.js');
+  const Progress = require('../js/progress.js');
+  const cfg = Content.challengeById('checkpoint-rack');
+  const sess = Session.create(cfg);
+  const initial = sess.start();
+  const take = (angle, power) => {
+    const res = sess.command({ type: 'shoot', angle, power, spinTop: 0, spinSide: 0 });
+    sess.ackResolved();
+    return res;
+  };
+  eq(Rules.legalTargets(initial).join(','), '4', 'first call is the 4');
+  const first = take(5468, 502);
+  eq(first.meta.potted.join(','), '4', 'first shot pots the called ball');
+  eq(Rules.legalTargets(sess.getState()).join(','), '2', 'next call is the 2');
+  eq(sess.getState().shotsLeft, 5, 'legal pot spends a shot');
+  eq(sess.canUndo(), false, 'challenge disables undo');
+
+  const wrongTarget = Rules.clone(sess.getState());
+  delete wrongTarget.checkpoint;
+  wrongTarget.balls.find((b) => b.n === 2).potted = true;
+  const wrong = solver.bestShot(wrongTarget);
+  const reset = take(wrong.angle, wrong.power);
+  eq(reset.meta.potted.join(','), '7', 'the uncalled 7 actually drops');
+  ok(reset.events.some((event) => event.type === 'checkpoint-reset'), 'wrong pot resets the rack');
+  ok(!reset.events.some((event) => event.type === 'pot'), 'wrong pot earns no credit');
+  eq(JSON.stringify(reset.state.balls), JSON.stringify(initial.balls), 'cue and all object balls return to their starting positions');
+  eq(reset.state.shotsLeft, cfg.shotLimit, 'reset restores the shot budget');
+  eq(reset.state.score.total, 0, 'reset clears prior progress');
+  eq(reset.state.players[0].pots, 0, 'reset clears the attempt pot count');
+  eq(Rules.legalTargets(reset.state).join(','), '4', 'reset calls the 4 again');
+  eq(Rules.hashState(Rules.deserialize(Rules.serialize(reset.state))), Rules.hashState(reset.state), 'reset state round-trips');
+
+  const scratch = take(905, 500);
+  ok(scratch.meta.cuePotted, 'cue scratches into the side pocket');
+  ok(scratch.events.some((event) => event.type === 'checkpoint-reset'), 'scratch resets the rack');
+  eq(scratch.state.ballInHand, false, 'reset places the cue at the starting position');
+
+  take(5468, 502);
+  take(2789, 761);
+  eq(Rules.legalTargets(sess.getState()).join(','), '7', 'final call is the 7');
+  take(1330, 776);
+  const result = sess.getResult();
+  eq(result.terminal.reason, Rules.TERMINAL.CLEAR, 'all calls complete the challenge');
+  eq(result.pots, 3, 'result records only the completed attempt');
+  eq(result.shots, 3, 'past attempts do not consume the new shot budget');
+  eq(result.stars, 3, 'completed attempt earns stars at par');
+  const save = Progress.blankSave();
+  Progress.record(save, result, null, '2026-12-03T00:00:00Z');
+  eq(Progress.parseSave(JSON.stringify(Progress.seal(save))).journeyStars['ch:checkpoint-rack'], 3, 'challenge stars survive saving');
+
+  const replay = result.replay;
+  let playback = Rules.createGame(cfg);
+  eq(Rules.hashState(playback), replay.initialHash, 'replay initial hash matches');
+  eq(replay.commands.length, 6, 'replay includes the unsuccessful attempts');
+  replay.commands.forEach((cmd, i) => {
+    playback = Rules.applyCommand(playback, cmd).state;
+    eq(Rules.hashState(playback), replay.stateHashes[i], 'state hash matches at command ' + i);
+  });
+  eq(Rules.hashState(playback), replay.terminal.finalHash, 'replay reproduces the completed game');
+});
+
 section('rules: replay property (same seed+commands → same hashes)', () => {
   for (const seed of [11, 222, 3333]) {
     const chains = [];
@@ -358,6 +528,58 @@ section('rules: AI shots legal, terminate, no NaN (30 seeds)', () => {
   }
 });
 
+section('adaptive rivals defend at different thresholds and leave a legal reply', () => {
+  for (const [id, seed, expectedThreshold] of [['rival-mara', 1, 2], ['rival-nico', 10, 4]]) {
+    const cfg = Content.practiceConfig(id, seed);
+    const state = Rules.createGame({ ...cfg, layout: 'scatter', ballNumbers: [1, 2, 5, 6, 8, 9, 10, 11, 12] });
+    state.breakDone = true;
+    state.openTable = false;
+    state.current = 1;
+    state.players[0].group = 'solid';
+    const rival = state.players[1];
+    rival.group = 'stripe';
+    eq(rival.defense.afterPots, expectedThreshold, id + ' has its own threshold');
+    const down = id === 'rival-mara' ? [3, 4] : [3, 4, 7, 6];
+    for (const n of down.slice(0, -1)) state.balls.push({ id: n, n, x: 0, y: 0, potted: true });
+    const attack = Rules.computeAIShot(state, rival.skill);
+    eq(JSON.stringify(Rules.computeAIShot(state, rival.skill, rival.defense)), JSON.stringify(attack), id + ' attacks before the threshold');
+    const last = down.at(-1);
+    const ball = state.balls.find((candidate) => candidate.n === last);
+    if (ball) ball.potted = true;
+    else state.balls.push({ id: last, n: last, x: 0, y: 0, potted: true });
+    const defense = Rules.computeAIShot(state, rival.skill, rival.defense);
+    eq(defense.safety, true, id + ' identifies the defensive choice');
+    ok(defense.angle !== Rules.computeAIShot(state, rival.skill).angle, id + ' chooses a different line under pressure');
+    const result = Rules.applyCommand(state, { ...defense, type: 'shoot' });
+    ok(result.meta.cushionAfterContact, id + ' reaches a cushion after contact');
+    eq(result.meta.potted.length, 0, id + ' plays position without potting');
+    ok(!result.events.some((event) => event.type === 'foul'), id + ' leaves no ball in hand');
+    eq(result.state.current, 0, id + ' gives the player the next shot');
+    eq(JSON.stringify(Rules.hint(state).shot), JSON.stringify(Rules.computeAIShot(state, 0.97)), id + ' does not change hints');
+    eq(JSON.stringify(Rules.computeAIShot(state, rival.skill, rival.defense)), JSON.stringify(defense), id + ' chooses the same safety on replay');
+  }
+});
+
+section('Club Final: first to two, fresh racks and alternating breaks', () => {
+  const first = Content.parseFinal({ seed: 17, you: 0, house: 0 });
+  const second = Content.finishFinalFrame(first, 'p1');
+  const third = Content.finishFinalFrame(second, 'ai');
+  const frames = [first, second, third].map(Content.finalFrame);
+  eq(Content.FINAL_TARGET, 2, 'the final is first to two frames');
+  eq(new Set(frames.map((cfg) => cfg.seed)).size, 3, 'every frame uses a new seed');
+  eq(frames.map((cfg) => Rules.createGame(cfg).current).join(','), '0,1,0', 'the break alternates');
+  for (const cfg of frames) {
+    const state = Rules.createGame(cfg);
+    eq(state.balls.length, 16, 'each frame is a full rack');
+    eq(state.shotCount, 0, 'each frame starts with no strokes');
+  }
+  const resumed = Content.parseFinal(JSON.parse(JSON.stringify(third)));
+  eq(JSON.stringify(Content.finalFrame(resumed)), JSON.stringify(frames[2]), 'a resumed final keeps the scheduled rack');
+  eq(Content.parseFinal({ seed: 17, you: 0, house: -1 }), null, 'invalid checkpoints are discarded');
+  eq(Content.parseFinal(Content.finishFinalFrame(third, 'p1')), null, 'a completed match cannot resume');
+  eq(Content.parseFinal(Content.finishFinalFrame(third, 'ai')), null, 'the house can clinch too');
+});
+
 // ------------------------------------------------------------- content -----
 section('content: journey + challenges + lessons legal and solvable', () => {
   const items = [];
@@ -369,7 +591,7 @@ section('content: journey + challenges + lessons legal and solvable', () => {
     startInHand: !!l.startInHand
   });
   eq(Content.JOURNEY.length, 36, '36 journey stages');
-  eq(Content.CHALLENGES.length, 5, '5 challenges');
+  eq(Content.CHALLENGES.length, 7, '7 challenges');
   eq(Content.LESSONS.length, 6, '6 lessons');
 
   for (const cfg of items) {

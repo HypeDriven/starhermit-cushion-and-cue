@@ -12,6 +12,7 @@ const require = createRequire(import.meta.url);
 const P = require('../js/progress.js');
 const Content = require('../js/content.js');
 const Session = require('../js/session.js');
+const Rules = require('../js/rules.js');
 
 function result(over) {
   return Object.assign({ cfgId: 'j01', kind: 'journey', ruleset: 'clearance', youWon: true, stars: 2, pots: 3,
@@ -77,12 +78,15 @@ test('journey unlocks, the Play stage and the home summary', () => {
   assert.equal(P.playStageIndex(s), Content.JOURNEY.length - 1, 'all beaten: the last stage');
 });
 
-test('leaderboard posting: every mode but lessons and hotseat', () => {
+test('leaderboard posting: eligible daily, journey and fixed practice modes', () => {
   assert.ok(P.ranksOnBoard(Content.JOURNEY[0]));
   assert.ok(P.ranksOnBoard(Content.dailyConfig('2026-10-27')));
   assert.ok(P.ranksOnBoard(Content.practiceConfig('match-casual', 1)));
   assert.ok(!P.ranksOnBoard(Content.practiceConfig('match-hotseat', 1)));
   assert.ok(!P.ranksOnBoard({ kind: 'learn' }));
+  assert.ok(!P.ranksOnBoard(Content.challengeById('checkpoint-rack')));
+  assert.ok(!P.ranksOnBoard(Content.practiceConfig('rival-mara', 1)));
+  assert.ok(!P.ranksOnBoard(Content.practiceConfig('rival-nico', 1)));
 });
 
 test("the browser build's account settings: theme and left-handed carry over, the rest is the runtime's", () => {
@@ -113,4 +117,20 @@ test('the session paces the house on the timers it is given (fixed steps on the 
   assert.ok(aiShots > 0 || !s.isAITurn());
   s.pause();
   assert.equal(queue.length, 0, 'pausing clears the timer');
+});
+
+test('ladder: rooms open in order, daily bracket and team table are valid', () => {
+  const save = P.blankSave();
+  assert.ok(P.ladderRoundOpen(save, 1, 1) && !P.ladderRoundOpen(save, 1, 2) && !P.ladderRoomOpen(save, 2));
+  const win = (cfg) => P.record(save, { cfgId: cfg.id, kind: 'ladder', ruleset: cfg.ruleset, youWon: true, stars: 3, pots: 1, score: { total: 1 } }, null, 'x');
+  for (let round = 1; round <= 3; round++) win(Content.ladderConfig(1, round));
+  assert.ok(P.ladderRoomOpen(save, 2) && P.ladderTopRoom(save) === 2);
+  win(Content.ladderDailyConfig('2026-12-05', 2, 1));
+  assert.equal(P.bracketWon(save, '2026-12-05'), 1);
+  assert.ok(!P.ranksOnBoard(Content.ladderConfig(1, 1)));
+  const team = Content.practiceConfig('match-team', 5);
+  const g = Rules.createGame(team);
+  assert.deepEqual(g.players[0].seats, [1, 3, 5]);
+  const rumble = Rules.createGame(Content.challengeById('crowded-rumble'));
+  assert.equal(rumble.balls.length, 15);
 });

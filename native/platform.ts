@@ -21,8 +21,19 @@ import type { JsonValue } from "starhermit:engine";
 import {
   inviteLink as fetchInviteLink, leaderboards, onPlayerChange, player, serverNow, serverTime,
 } from "starhermit:platform";
-import { saves, settings as store } from "starhermit:storage";
-import { Progress, type Save } from "./classic.ts";
+import { localStorage, saves, settings as store } from "starhermit:storage";
+import { Content, Progress, type FinalMatch, type Save } from "./classic.ts";
+
+const FINAL_KEY = "cushion.clubFinal.v1";
+let finalCheckpoint: FinalMatch | null = null;
+export function savedFinal(): FinalMatch | null { return finalCheckpoint; }
+export function saveFinal(checkpoint: FinalMatch | null): void {
+  finalCheckpoint = checkpoint;
+  try {
+    if (checkpoint) localStorage.setItem(FINAL_KEY, JSON.stringify(checkpoint));
+    else localStorage.removeItem(FINAL_KEY);
+  } catch (e) { console.warn(`final checkpoint: ${String(e)}`); }
+}
 
 // --- the save ------------------------------------------------------------------------
 let doc: Save = Progress.blankSave();
@@ -129,6 +140,8 @@ function importLegacy(): void {
 
 /** Reads the device's save and the game's options (from onStart). */
 export function initPlatform(): void {
+  try { finalCheckpoint = Content.parseFinal(JSON.parse(localStorage.getItem(FINAL_KEY) ?? "null")); }
+  catch { finalCheckpoint = null; }
   const cur = saves.load();
   lastSavedAt = cur?.savedAt ?? 0;
   doc = Progress.parseSave(cur?.data) ?? Progress.blankSave();

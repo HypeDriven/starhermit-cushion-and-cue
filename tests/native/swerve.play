@@ -1,0 +1,39 @@
+# Signed-out solo practice with a real high-follow side-spin shot.
+# The rules unit test proves the trajectory bends. This route verifies the
+# player can set both spin axes and take the shot through the native controls.
+until 300 Play
+frames 30
+click =Practice
+until 60 Unranked
+frames 10
+click =Solo — Warm-up
+until 60 Expected duration
+frames 10
+click Start
+until 120 Shots left
+frames 90
+click =Spin
+frames 5
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowRight 1
+frames 2
+key ArrowRight 1
+frames 2
+key ArrowRight 1
+frames 2
+key ArrowRight 1
+frames 2
+expect Spin follow50,right40
+key Enter 1
+frames 240
+until 120 Shots left
+save swerve-practice-shot

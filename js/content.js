@@ -12,6 +12,8 @@
   'use strict';
 
   var CONTENT_VERSION = 1;
+  var FINAL_ID = 'house-series';
+  var FINAL_TARGET = 2;
 
   // ---------- balls ----------
   // Color is always reinforced by the printed number and solid/stripe band.
@@ -145,12 +147,26 @@
       seed: 6404, ruleset: 'clearance', layout: 'scatter', ballNumbers: ballNumbers(10, true),
       blackLast: true, shotLimit: 13, par: { shots: 12 }, theme: 'slate',
       blurb: 'The full spread plus the black. Settle in.' },
+    { id: 'crowded-rumble', name: 'Crowded Rumble', version: CONTENT_VERSION, kind: 'challenge',
+      seed: 6707, ruleset: 'clearance', layout: 'scatter', ballNumbers: ballNumbers(14, true),
+      blackLast: true, shotLimit: 16, par: { shots: 15 }, theme: 'oxblood',
+      blurb: 'Fourteen balls packed on the cloth. Clear them before your shots run out.' },
     { id: 'house-final', name: 'House Final', version: CONTENT_VERSION, kind: 'challenge',
       seed: 6505, ruleset: 'eightball', layout: 'rack',
       players: [{ id: 'p1', name: 'You' }, { id: 'ai', name: 'Champion', ai: true, skill: 0.85 }],
       par: { shots: 24 }, theme: 'ivory',
-      blurb: 'One rack against the house champion, at full strength.' }
+      blurb: 'One rack against the house champion, at full strength.' },
+    { id: 'checkpoint-rack', name: 'Checkpoint Rack', version: CONTENT_VERSION, kind: 'challenge',
+      seed: 6606, ruleset: 'clearance', layout: 'explicit',
+      cueAt: { x: -0.44, y: 0 },
+      balls: [{ n: 2, x: -0.90, y: 0.42 }, { n: 4, x: -0.13, y: -0.38 }, { n: 7, x: 0.82, y: 0.38 }],
+      calledOrder: [4, 2, 7], shotLimit: 6, par: { shots: 3 }, theme: 'tournament',
+      mechanics: { undo: false, hint: true },
+      blurb: 'Pot 4, 2, then 7 in six shots. A wrong pot or foul resets the rack.' }
   ];
+
+  // challenges are played without take-backs
+  CHALLENGES.forEach(function (c) { if (!c.mechanics) c.mechanics = { undo: false, hint: true }; });
 
   // ---------- learn (interactive lessons; one rule at a time) ----------
   // require: event the player must produce — 'shot', 'pot', 'place',
@@ -213,13 +229,24 @@
 
   // ---------- practice presets ----------
   var PRACTICE = [
+    { id: FINAL_ID, name: 'Club Final', ruleset: 'eightball', aiSkill: 0.60 },
+    { id: 'rival-mara', name: 'Mara', ruleset: 'eightball', aiSkill: 0.62, intro: 'Mara favors defense.',
+      defense: { afterPots: 2, attackBelow: 1.0 } },
+    { id: 'rival-nico', name: 'Nico', ruleset: 'eightball', aiSkill: 0.83, intro: 'Nico favors attacking shots.',
+      defense: { afterPots: 4, attackBelow: 1.85 } },
     { id: 'solo-easy', name: 'Solo — Warm-up', ruleset: 'clearance', nBalls: 4, shotLimit: 8, blackLast: false },
     { id: 'solo-club', name: 'Solo — Club level', ruleset: 'clearance', nBalls: 7, shotLimit: 10, blackLast: true },
     { id: 'solo-pro', name: 'Solo — Pro spread', ruleset: 'clearance', nBalls: 10, shotLimit: 12, blackLast: true },
     { id: 'match-casual', name: 'Match — Casual AI', ruleset: 'eightball', aiSkill: 0.3 },
     { id: 'match-league', name: 'Match — League AI', ruleset: 'eightball', aiSkill: 0.6 },
     { id: 'match-shark', name: 'Match — Shark AI', ruleset: 'eightball', aiSkill: 0.85 },
-    { id: 'match-hotseat', name: 'Match — Two players (hotseat)', ruleset: 'eightball', hotseat: true }
+    { id: 'match-hotseat', name: 'Match — Two players (hotseat)', ruleset: 'eightball', hotseat: true },
+    { id: 'match-nine', name: '9-ball', ruleset: 'nineball' },
+    { id: 'match-nine-hotseat', name: '9-ball — Two players', ruleset: 'nineball', hotseat: true },
+    { id: 'match-straight', name: 'Straight pool', ruleset: 'straight', hotseat: true, pointTarget: 20 },
+    { id: 'match-team', name: 'Team table — Three vs three', ruleset: 'eightball', team: 3 },
+    { id: 'match-killer', name: 'Killer', ruleset: 'killer', hotseat: true, lives: 3 },
+    { id: 'solo-three', name: '3-ball', ruleset: 'threeball', shotLimit: 8 }
   ];
 
   function practiceConfig(presetId, seed) {
@@ -231,20 +258,50 @@
       seed: seed >>> 0, ruleset: p.ruleset, theme: null,
       mechanics: { undo: true, hint: true }
     };
-    if (p.ruleset === 'eightball') {
-      cfg.layout = 'rack';
-      cfg.players = p.hotseat
-        ? [{ id: 'p1', name: 'Player 1' }, { id: 'p2', name: 'Player 2' }]
-        : [{ id: 'p1', name: 'You' }, { id: 'ai', name: 'House', ai: true, skill: p.aiSkill }];
-      cfg.par = { shots: 30 };
-    } else {
+    if (p.ruleset === 'clearance') {
       cfg.layout = 'scatter';
       cfg.ballNumbers = ballNumbers(p.nBalls, p.blackLast);
       cfg.blackLast = p.blackLast;
       cfg.shotLimit = p.shotLimit;
       cfg.par = { shots: p.nBalls };
+    } else if (p.ruleset === 'threeball') {
+      cfg.layout = 'rack-three';
+      cfg.shotLimit = p.shotLimit;
+      cfg.par = { shots: 5 };
+    } else {
+      cfg.layout = p.ruleset === 'nineball' ? 'rack-nine' : 'rack';
+      cfg.players = p.team
+        ? [{ id: 'p1', name: 'Team Ruby', seats: [1, 3, 5] }, { id: 'p2', name: 'Team Jade', seats: [2, 4, 6] }]
+        : p.hotseat
+        ? [{ id: 'p1', name: 'Player 1' }, { id: 'p2', name: 'Player 2' }]
+        : [{ id: 'p1', name: 'You' }, { id: 'ai', name: p.defense ? p.name : 'House', ai: true, skill: p.aiSkill == null ? 0.45 : p.aiSkill }];
+      if (p.defense) {
+        cfg.players[1].defense = { ...p.defense };
+        cfg.intro = p.intro;
+      }
+      if (p.ruleset === 'eightball') cfg.par = { shots: 30 };
+      if (p.pointTarget) cfg.pointTarget = p.pointTarget;
+      if (p.lives) cfg.lives = p.lives;
     }
     return cfg;
+  }
+
+  function finalFrame(match) {
+    var completed = match.you + match.house;
+    var cfg = practiceConfig(FINAL_ID, (match.seed + Math.imul(completed, 0x9e3779b9)) >>> 0);
+    cfg.kind = 'final';
+    cfg.breaker = completed % 2;
+    return cfg;
+  }
+
+  function parseFinal(value) {
+    if (!value || !Number.isInteger(value.seed) || value.seed !== (value.seed >>> 0)) return null;
+    if (![value.you, value.house].every(function (wins) { return Number.isInteger(wins) && wins >= 0 && wins < FINAL_TARGET; })) return null;
+    return { seed: value.seed, you: value.you, house: value.house };
+  }
+
+  function finishFinalFrame(match, winner) {
+    return { seed: match.seed, you: match.you + (winner === 'p1' ? 1 : 0), house: match.house + (winner === 'ai' ? 1 : 0) };
   }
 
   // ---------- daily (one shared seed per UTC day; immutable after publication) ----------
@@ -265,6 +322,34 @@
     };
   }
 
+  // ---------- place ladder (five rooms, each a bracket of three frames) ----------
+  // Room r (1..5) uses the r-th theme; frame 1 and 2 are clearances, frame 3 an
+  // 8-ball frame against the house. Winning every frame of a room opens the next.
+  var LADDER_ROOMS = 5;
+  function ladderFrame(room, round, seed, idPrefix) {
+    var t = THEMES[room - 1], id = idPrefix + room + '-' + round;
+    var base = { id: id, version: CONTENT_VERSION, kind: 'ladder', room: room, round: round, seed: seed >>> 0, theme: t.id,
+      name: t.name };
+    if (round === 3) {
+      base.ruleset = 'eightball'; base.layout = 'rack'; base.par = { shots: 30 };
+      base.players = [{ id: 'p1', name: 'You' }, { id: 'ai', name: 'House', ai: true, skill: 0.2 + 0.15 * room }];
+    } else {
+      var n = round === 1 ? 3 + room : 4 + room, black = round === 2;
+      base.ruleset = 'clearance'; base.layout = 'scatter'; base.ballNumbers = ballNumbers(n, black);
+      base.blackLast = black; base.shotLimit = n + (black ? 1 : 2); base.par = { shots: n }; base.mechanics = { undo: true, hint: true };
+    }
+    return base;
+  }
+  /** Fixed ladder frame; room 1..5, round 1..3. */
+  function ladderConfig(room, round) { return ladderFrame(room, round, 7000 + room * 10 + round, 'ld-'); }
+  /** Today's bracket: three frames in `room`, seeded by the UTC date (YYYY-MM-DD). */
+  function ladderDailyConfig(dateStr, room, round) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) throw new Error('bad ladder date ' + dateStr);
+    var cfg = ladderFrame(room, round, RNG.hashString('cushion-and-cue-bracket-v1-' + dateStr + '-' + room + '-' + round), 'ld-daily-' + dateStr + '-');
+    cfg.date = dateStr; cfg.id = 'ld-daily-' + dateStr + '-' + round; cfg.name = 'Daily bracket';
+    return cfg;
+  }
+
   // ---------- achievements (stable lowercase keys; idempotent unlocks) ----------
   var ACHIEVEMENTS = [
     { key: 'first_clear',    name: 'First Clear',     desc: 'Clear a full table in any mode.' },
@@ -277,12 +362,15 @@
 
   return {
     CONTENT_VERSION: CONTENT_VERSION,
+    FINAL_ID: FINAL_ID, FINAL_TARGET: FINAL_TARGET,
+    finalFrame: finalFrame, parseFinal: parseFinal, finishFinalFrame: finishFinalFrame,
     BALLS: BALLS,
     THEMES: THEMES,
     JOURNEY: JOURNEY,
     CHALLENGES: CHALLENGES,
     LESSONS: LESSONS,
     PRACTICE: PRACTICE,
+    LADDER_ROOMS: LADDER_ROOMS, ladderConfig: ladderConfig, ladderDailyConfig: ladderDailyConfig,
     ACHIEVEMENTS: ACHIEVEMENTS,
     ballNumbers: ballNumbers,
     practiceConfig: practiceConfig,

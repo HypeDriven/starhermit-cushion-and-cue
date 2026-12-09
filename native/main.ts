@@ -25,7 +25,7 @@ import { isDown, onAction } from "starhermit:input";
 import * as ui from "starhermit:ui";
 import { onSessionEnded } from "starhermit:platform";
 import * as audio from "./audio.ts";
-import { Content, Progress, Rules, Session, type Applied, type Cfg, type Lesson, type PhysEvent, type Result, type SessionApi, type State, type Timers, type Trace } from "./classic.ts";
+import { Content, Progress, Rules, Session, type Applied, type Cfg, type FinalMatch, type Lesson, type PhysEvent, type Result, type SessionApi, type State, type Timers, type Trace } from "./classic.ts";
 import { N, SH, T } from "./i18n.ts";
 import * as platform from "./platform.ts";
 import { lookFor } from "./quality.ts";
@@ -33,11 +33,11 @@ import * as render from "./render.ts";
 import { drawScreens } from "./screens.ts";
 import { applyContrast, initStyles } from "./style.ts";
 
-export type ScreenName = "home" | "journey" | "learn" | "practice" | "challenge" | "setup" | "settings" | "help" | "game";
+export type ScreenName = "home" | "journey" | "learn" | "practice" | "challenge" | "ladder" | "setup" | "settings" | "help" | "game";
 export type Overlay = null | "pause" | "results";
-export interface Mode { kind: string; lesson?: Lesson | null }
+export interface Mode { kind: string; lesson?: Lesson | null; final?: FinalMatch; resumed?: boolean }
 export type LbState = null | "posting" | { posted: boolean; rank: number | null };
-export interface ResultsView { r: Result; newAch: string[]; next: boolean }
+export interface ResultsView { r: Result; newAch: string[]; next: boolean; final?: FinalMatch }
 
 const STEP_HZ = 60;
 export const settings = platform.settings;
@@ -64,7 +64,7 @@ export let placePoint: { x: number; y: number } | null = null;
 let actionSeq = 0;
 export let lessonEvent: { done: boolean; step: number; total: number; text?: string; outro?: string } | null = null;
 export let aiAiming = false;
-interface Playback { trace: Trace; physics: PhysEvent[]; fi: number; pi: number; tick0: number }
+interface Playback { trace: Trace; physics: PhysEvent[]; fi: number; pi: number; tick0: number; checkpointReset: boolean; safetyPlayer?: string }
 let playback: Playback | null = null;
 let pendingResults = false;
 export const replaying = (): boolean => !!playback;
@@ -73,10 +73,18 @@ export function announce(msg: string, assertive = false): void {
   if (msg) ui.announce(msg.slice(0, 500), { politeness: assertive ? "assertive" : "polite" });
 }
 const TOAST_OPTIONS = { duration: 3.2, style: "toast", dismissible: false, announce: false, position: "bottom", offset: 4 } as const;
-/** A toast (bottom centre, 3.2 s), taking no pointer. */
+let tableNotice: { text: () => string; until: number } | null = null;
+export function tableNoticeText(): string {
+  return tableNotice && steps < tableNotice.until ? tableNotice.text() : "";
+}
+/** At the table, show messages in the action rail's readout. */
 export function toast(text: () => string, assertive = false): void {
   const t = text();
   announce(t, assertive);
+  if (app.screen === "game" && !app.overlay) {
+    tableNotice = { text, until: steps + Math.round(TOAST_OPTIONS.duration * STEP_HZ) };
+    return;
+  }
   ui.toast!(t, TOAST_OPTIONS);
 }
 
@@ -138,10 +146,29 @@ export function openPlay(): void {
   openSetup(j, { kind: "journey" });
 }
 export function utcToday(): string { return new Date(platform.nowMs()).toISOString().slice(0, 10); }
+export function openLadder(room: number, round: number): void { openSetup(Content.ladderConfig(room, round), { kind: "ladder" }); }
+export function openBracket(round: number): void {
+  openSetup(Content.ladderDailyConfig(utcToday(), Progress.ladderTopRoom(platform.save()), round), { kind: "ladder" });
+}
 export function openDaily(): void { openSetup(Content.dailyConfig(utcToday()), { kind: "daily" }); }
 export function openPractice(id: string): void {
+  if (id === Content.FINAL_ID) { openFinal(platform.savedFinal()); return; }
   const seed = (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0;
   openSetup(Content.practiceConfig(id, seed), { kind: "practice" });
+}
+export function openFinal(checkpoint: FinalMatch | null): void {
+  if (app.screen === "game") quitToHome();
+  const final = checkpoint ?? { seed: (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0, you: 0, house: 0 };
+  openSetup(Content.finalFrame(final), { kind: "final", final, resumed: checkpoint !== null });
+}
+export function finalFinished(match: FinalMatch): boolean {
+  return Math.max(match.you, match.house) >= Content.FINAL_TARGET;
+}
+export function finalScore(match: FinalMatch): string {
+  return T("You {you}–{house} House", { you: match.you, house: match.house });
+}
+export function nextFinalFrame(match: FinalMatch): void {
+  if (!finalFinished(match)) startGame(Content.finalFrame(match), { kind: "final", final: match });
 }
 export function openLesson(l: Lesson): void { openSetup(lessonConfig(l), { kind: "learn", lesson: l }); }
 
@@ -150,6 +177,7 @@ export function startGame(cfg: Cfg, mode: Mode): void {
   audio.reseed(cfg.seed >>> 0);
   audio.cue("rack");
   lastMode = { cfg, mode };
+  if (mode.final) platform.saveFinal(mode.final);
   // a restart can land mid-replay: drop the old playback before rebinding
   playback = null;
   pendingResults = false;
@@ -164,16 +192,19 @@ export function startGame(cfg: Cfg, mode: Mode): void {
   aim.milli = 0; aim.power = 450; aim.spinTop = 0; aim.spinSide = 0; placePoint = null;
   lessonEvent = null;
   aiAiming = false;
+  tableNotice = null;
   render.setTheme(Content.themeById(settings.theme));
   showScreen("game");
   const state = sess.start();
   render.setSnapshot(state);
+  aimAtNearest();
   syncTable();
   announce(`${T("Game started.")} ${objectiveText(state)}`);
 }
 export function restartGame(): void { if (lastMode) startGame(lastMode.cfg, lastMode.mode); }
 export function quitToHome(): void {
   playback = null;
+  tableNotice = null;
   pendingResults = false;
   timers.clear();
   if (sess) { sess.pause("quit"); sess = null; }
@@ -185,11 +216,18 @@ export function quitToHome(): void {
   showScreen("home");
 }
 
+/** Messages about a shot wait until its replay has shown it. */
+const afterReplay: (() => void)[] = [];
 function wireSession(s: SessionApi): void {
+  afterReplay.length = 0;
   s.on("applied", (d: Applied) => {
     if (s !== sess) return;
     for (const e of d.events) {
-      if (e.type === "foul") { audio.cue("foul"); toast(() => T("Foul: {reason}", { reason: foulText(e.foul ?? "") }), true); }
+      if (e.type === "foul") {
+        const say = (): void => { audio.cue("foul"); toast(() => T("Foul: {reason}", { reason: foulText(e.foul ?? "") }), true); };
+        if (d.trace) afterReplay.push(say); else say();
+      }
+      if (e.type === "rerack") audio.cue("rack");
       if (e.type === "groups") {
         audio.cue("groups");
         toast(() => T("Groups set: you are {group}.", { group: groupName(s.getState()?.players[0]?.group ?? null) }));
@@ -197,7 +235,11 @@ function wireSession(s: SessionApi): void {
     }
     if (d.trace) {
       audio.cue("strike");
-      playback = { trace: d.trace, physics: d.physics || [], fi: 0, pi: 0, tick0: render.lastTick() };
+      playback = {
+        trace: d.trace, physics: d.physics || [], fi: 0, pi: 0, tick0: render.lastTick(),
+        checkpointReset: d.events.some((e) => e.type === "checkpoint-reset"),
+        safetyPlayer: d.safety ? d.state.players.find((player) => player.defense)?.name : undefined,
+      };
       render.applyFrame(d.trace.frames[0]);
     } else {
       render.setSnapshot(s.getState());
@@ -206,7 +248,13 @@ function wireSession(s: SessionApi): void {
     syncTable();
   });
   s.on("invalid", (d: { invalid: string }) => { if (s === sess) toast(() => T("Not legal: {reason}", { reason: invalidText(d.invalid) }), true); });
-  s.on("ai-thinking", () => { if (s !== sess) return; aiAiming = true; announce(T("House is aiming.")); });
+  s.on("ai-thinking", () => {
+    if (s !== sess) return;
+    aiAiming = true;
+    const state = s.getState();
+    const rival = state.players[state.current];
+    announce(rival?.defense ? T("{name} is aiming…", { name: T(rival.name) }) : T("House is aiming."));
+  });
   s.on("undone", () => {
     if (s !== sess) return;
     render.setSnapshot(s.getState());
@@ -214,10 +262,10 @@ function wireSession(s: SessionApi): void {
     toast(() => T("Shot undone."));
     audio.cue("undo");
   });
-  s.on("hint", (h: { shot?: { angle: number }; place?: { x: number; y: number } } | null) => {
+  s.on("hint", (h: { shot?: { angle: number; power: number; spinTop?: number; spinSide?: number }; place?: { x: number; y: number } } | null) => {
     if (s !== sess || !h) return;
     audio.cue("cueBeep");
-    if (h.shot) { aim.milli = h.shot.angle; syncTable(); toast(() => T("Hint: aim guide set to the suggested shot.")); }
+    if (h.shot) { aim.milli = h.shot.angle; setPower(h.shot.power); if (h.shot.spinTop || h.shot.spinSide) setSpin(h.shot.spinTop ?? 0, h.shot.spinSide ?? 0); syncTable(); toast(() => T("Hint: aim guide set to the suggested shot.")); }
     else if (h.place) {
       placePoint = { x: h.place.x / 1000, y: h.place.y / 1000 };
       syncTable();
@@ -244,6 +292,15 @@ export function lessonText(): string {
     : T("Step {n}/{total}: {text}", { n: d.step + 1, total: d.total, text: T(d.text ?? "") });
 }
 
+/** Early and relaxed tables also draw where the first ball hit will roll. */
+function assisted(): boolean {
+  const cfg = lastMode?.cfg;
+  if (!cfg) return false;
+  if (cfg.kind === "learn") return true;
+  if (cfg.kind === "journey") return Content.JOURNEY.findIndex((j) => j.id === cfg.id) < 18;
+  if (cfg.kind === "ladder") return (cfg.room ?? 5) <= 2 && !cfg.date;
+  return cfg.id === "solo-easy" || cfg.id === "match-casual";
+}
 /** What the table shows besides the balls: legal-target rings, the placement ghost, the aim guide. */
 export function syncTable(): void {
   if (!sess) return;
@@ -252,8 +309,13 @@ export function syncTable(): void {
   render.setLegalTargets(Rules.legalTargets(state));
   const inHand = state.ballInHand && !state.terminal;
   if (!inHand) placePoint = null;
+  // ball in hand starts with a free spot marked, so "Place here" is there at once
+  else if (!placePoint && !playback && !sess.isAITurn()) {
+    const spot = Rules.computeAIPlace(state);
+    placePoint = { x: spot.x / 1000, y: spot.y / 1000 };
+  }
   render.setPlacementGhost(inHand && placePoint ? placePoint.x : null, placePoint?.y ?? 0);
-  if (!playback && !state.ballInHand && !state.terminal) render.setAim(state, aim.milli);
+  if (!playback && !state.ballInHand && !state.terminal) render.setAim(state, aim.milli, assisted(), aim.power);
   else render.setAim(null, null);
 }
 
@@ -280,13 +342,23 @@ export function skipReplay(): void {
   finishPlayback();
 }
 function finishPlayback(): void {
+  const checkpointReset = playback?.checkpointReset;
+  const safetyPlayer = playback?.safetyPlayer;
   playback = null;
   const s = sess;
   if (!s) return;
+  if (checkpointReset) {
+    aim.milli = 0; aim.power = 450; aim.spinTop = 0; aim.spinSide = 0;
+    audio.cue("rack");
+    toast(() => T("Rack reset. Start again."), true);
+  }
+  if (safetyPlayer) toast(() => T("{name} played a safety.", { name: T(safetyPlayer) }));
   render.setSnapshot(s.getState());
   // ack first: the session is still 'resolving' here
   s.ackResolved();
+  aimAtNearest();
   syncTable();
+  for (const say of afterReplay.splice(0)) say();
   if (pendingResults) { pendingResults = false; openResults(); }
 }
 
@@ -309,6 +381,9 @@ export function tryPlace(): void {
   if (res && res.ok) {
     audio.cue("placeBall");
     placePoint = null;
+    tableNotice = null;
+    render.setSnapshot(sess.getState());
+    aimAtNearest();
     syncTable();
     announce(T("Cue ball placed."));
   }
@@ -319,7 +394,7 @@ export function shootOrPlace(): void {
   const st = sess?.getState();
   if (st && st.ballInHand) tryPlace(); else tryShoot();
 }
-function aimBy(d: number): void {
+export function aimBy(d: number): void {
   aim.milli = (((aim.milli + d) % 6284) + 6284) % 6284;
   syncTable();
 }
@@ -327,10 +402,28 @@ function powerBy(d: number): void {
   aim.power = Math.max(0, Math.min(1000, aim.power + d));
   syncTable();
 }
-export function setPower(v: number): void { aim.power = Math.max(0, Math.min(1000, Math.round(v))); }
+export function setPower(v: number): void { aim.power = Math.max(0, Math.min(1000, Math.round(v))); syncTable(); }
 export function setSpin(top: number, side: number): void {
   aim.spinTop = Math.max(-100, Math.min(100, Math.round(top)));
   aim.spinSide = Math.max(-100, Math.min(100, Math.round(side)));
+}
+/** Each turn starts aimed at the nearest legal ball, so a first Shoot never swings at empty cloth. */
+function aimAtNearest(): void {
+  const st = sess?.getState();
+  const cue = st?.balls[0];
+  if (!st || !cue || cue.potted || st.ballInHand || st.terminal || sess!.isAITurn()) return;
+  const legal = Rules.legalTargets(st);
+  let best: { x: number; y: number } | null = null, d = Infinity;
+  for (const b of st.balls) {
+    const dd = (b.x - cue.x) ** 2 + (b.y - cue.y) ** 2;
+    if (!b.potted && b.n !== 0 && legal.includes(b.n) && dd < d) { d = dd; best = b; }
+  }
+  if (best) aimFromPoint(best);
+  // the very first shot of the first table comes lined up to pot: just press Shoot
+  if (st.cfgId === "j01" && st.shotCount === 0) {
+    const shot = Rules.hint(st)?.shot;
+    if (shot) { aim.milli = shot.angle; setPower(shot.power); }
+  }
 }
 /** Aim from the cue ball toward a table point (the drag). */
 function aimFromPoint(p: { x: number; y: number }): void {
@@ -344,26 +437,54 @@ function aimFromPoint(p: { x: number; y: number }): void {
 // The table drag: a press on the cloth aims from the cue ball toward it (or,
 // with ball in hand, marks the placement spot), the drag follows, the release ticks.
 let dragging = false;
+// A drag that starts on the cue ball is a stroke: pull back to set aim and
+// power together, release to strike (back on the ball cancels).
+const PULL_GRAB = 0.13, PULL_DEAD = 0.08, PULL_FULL = 1.1;
+let pulling = false;
+let pulled = false;
+function pullTo(p: { x: number; y: number }): void {
+  const cue = sess?.getState().balls[0];
+  if (!cue) return;
+  const len = Math.hypot(cue.x - p.x, cue.y - p.y);
+  pulled = len > PULL_DEAD;
+  if (!pulled) return;
+  aimFromPoint({ x: 2 * cue.x - p.x, y: 2 * cue.y - p.y });
+  setPower(((len - PULL_DEAD) / PULL_FULL) * 1000);
+}
+/** With ball in hand, the chosen spot stays on the cloth. */
+function onCloth(p: { x: number; y: number } | null): { x: number; y: number } | null {
+  if (!p || !sess?.getState().ballInHand) return p;
+  const t = Rules.TABLE;
+  return { x: Math.max(t.MIN_X + t.R, Math.min(t.MAX_X - t.R, p.x)), y: Math.max(t.MIN_Y + t.R, Math.min(t.MAX_Y - t.R, p.y)) };
+}
 let wasDown = false;
 export function tablePointer(winX: number, winY: number, down: boolean, inside: boolean): void {
   const pressed = down && !wasDown;
   wasDown = down;
   if (pressed && inside && canAct()) {
-    const p = render.tablePoint(winX, winY);
+    const p = onCloth(render.tablePoint(winX, winY));
     if (!p) return;
     dragging = true;
     const st = sess!.getState();
+    const cue = st.balls[0]!;
+    pulling = !st.ballInHand && Math.hypot(p.x - cue.x, p.y - cue.y) < PULL_GRAB;
+    pulled = false;
     if (st.ballInHand) { placePoint = p; syncTable(); audio.cue("uiClick"); }
-    else aimFromPoint(p);
+    else if (!pulling) aimFromPoint(p);
     return;
   }
   if (dragging && down) {
-    const p = render.tablePoint(winX, winY);
+    const raw = render.tablePoint(winX, winY);
+    const p = sess?.getState().ballInHand ? onCloth(raw) : raw;
     if (!p || !sess) return;
-    if (sess.getState().ballInHand) { placePoint = p; syncTable(); } else aimFromPoint(p);
+    if (sess.getState().ballInHand) { placePoint = p; syncTable(); }
+    else if (pulling) pullTo(p);
+    else aimFromPoint(p);
   } else if (dragging && !down) {
     dragging = false;
-    audio.cue("uiClick");
+    if (pulling && pulled && canAct()) tryShoot();
+    else audio.cue("uiClick");
+    pulling = false;
   }
 }
 
@@ -393,12 +514,21 @@ export function pauseToSettings(): void {
 
 // ------------------------------------------------------------------ results
 function recordResults(r: Result): void {
+  const currentFinal = lastMode?.mode.final;
+  if (currentFinal) {
+    const final = Content.finishFinalFrame(currentFinal, r.winner);
+    platform.saveFinal(finalFinished(final) ? null : final);
+    app.results = { r, final, newAch: [], next: false };
+    if (playback) pendingResults = true;
+    else openResults();
+    return;
+  }
   const save = platform.save();
   const ls = sess?.getLesson();
   const newAch = Progress.record(save, r, ls && ls.done ? ls.lesson.id : null, new Date().toISOString());
   platform.persist();
   const jIdx = Content.JOURNEY.findIndex((j) => j.id === r.cfgId);
-  app.results = { r, newAch, next: jIdx >= 0 && jIdx + 1 < Content.JOURNEY.length };
+  app.results = { r, newAch, next: (jIdx >= 0 && jIdx + 1 < Content.JOURNEY.length) || (lastMode?.cfg.kind === "ladder" && !!r.youWon && ladderHasNext(lastMode.cfg)) };
   app.lb = null;
   if (platform.signedIn() && lastMode && Progress.ranksOnBoard(lastMode.cfg)) {
     app.lb = "posting";
@@ -420,16 +550,40 @@ function openResults(): void {
     stepTimers.set(() => audio.cue("achievement"), 700); // after the win/lose motif
   }
   audio.cue(r.youWon ? "win" : "lose");
+  if (R.final) {
+    announce(`${finalHeadline(R.final, r)} ${finalScore(R.final)}`, true);
+    return;
+  }
   announce(T("{headline} Score {score}, {stars} stars.", { headline: resultsHeadline(r), score: r.score.total, stars: r.stars }), true);
 }
+export function finalHeadline(match: FinalMatch, r: Result): string {
+  if (finalFinished(match)) return r.youWon ? T("You win the match!") : T("The house wins.");
+  return r.youWon ? T("You win the frame!") : T("House wins the frame");
+}
 export function resultsHeadline(r: Result): string {
+  if (r.ruleset === "threeball" && r.youWon) return T("3-ball complete!");
+  const players = sess?.getState().players ?? [];
+  const winner = players.find((p) => p.id === r.winner);
+  if (winner?.defense || winner?.seats) return T("{name} wins!", { name: T(winner.name) });
+  if (r.ruleset !== "eightball" && r.ruleset !== "clearance" && r.winner) {
+    if (players.some((p) => p.ai)) return r.youWon ? T("You win the match!") : T("The house wins.");
+    if (winner) return T("{name} wins!", { name: T(winner.name) });
+  }
   return r.ruleset === "eightball"
     ? (r.youWon ? T("You win the match!") : T("The house wins."))
     : (r.youWon ? T("Table clear!") : terminalReasonText(r.terminal.reason));
 }
 export function retryGame(): void { app.overlay = null; restartGame(); }
+function ladderHasNext(cfg: Cfg): boolean { return (cfg.round ?? 3) < 3 || (!cfg.date && (cfg.room ?? 5) < Content.LADDER_ROOMS); }
 export function nextStage(): void {
   app.overlay = null;
+  const cfg = lastMode?.cfg as Cfg | undefined;
+  if (cfg?.kind === "ladder" && cfg.room && cfg.round) {
+    quitToHome();
+    if (cfg.round < 3) { openSetup(cfg.date ? Content.ladderDailyConfig(cfg.date, cfg.room, cfg.round + 1) : Content.ladderConfig(cfg.room, cfg.round + 1), { kind: "ladder" }); return; }
+    if (!cfg.date && cfg.room < Content.LADDER_ROOMS) openLadder(cfg.room + 1, 1);
+    return;
+  }
   const jIdx = Content.JOURNEY.findIndex((j) => j.id === lastMode?.cfg.id);
   if (jIdx >= 0 && jIdx + 1 < Content.JOURNEY.length) {
     quitToHome();
@@ -447,9 +601,20 @@ export function terminalReasonText(reason: string): string {
 export function objectiveText(state: State | null): string {
   if (!state) return "";
   if (state.terminal) {
-    return state.terminal.reason === Rules.TERMINAL.CLEAR || state.terminal.reason === Rules.TERMINAL.EIGHT_DONE
-      ? T("Table finished.") : terminalReasonText(state.terminal.reason);
+    const reason = state.terminal.reason;
+    return reason === Rules.TERMINAL.CLEAR || reason === Rules.TERMINAL.EIGHT_DONE
+      || reason === Rules.TERMINAL.NINE_DONE || reason === Rules.TERMINAL.STRAIGHT_DONE
+      || reason === Rules.TERMINAL.KILLER_DONE || reason === Rules.TERMINAL.THREE_DONE
+      ? T("Table finished.") : terminalReasonText(reason);
   }
+  if (state.ruleset === "nineball") {
+    const first = Rules.legalTargets(state)[0];
+    return first === 9 ? T("Pot the 9 to win.") : T("Hit the {n} first. Pot the 9 to win.", { n: first ?? 9 });
+  }
+  if (state.checkpoint) return T("Pot the {n} next.", { n: state.checkpoint.order[state.checkpoint.next]! });
+  if (state.ruleset === "straight") return T("Pot any ball. First to {n} points wins.", { n: state.variants?.target ?? 20 });
+  if (state.ruleset === "killer") return T("Pot a ball this turn to keep your lives.");
+  if (state.ruleset === "threeball") return Rules.remainingTargets(state) === 1 ? T("Pot the 3 to finish.") : T("Clear the other balls, then pot the 3.");
   if (state.ruleset === "eightball") {
     const me = state.players[0]!;
     if (state.openTable || !me.group) return T("Pot any ball except the 8 to claim a group.");
@@ -461,11 +626,33 @@ export function objectiveText(state: State | null): string {
   if (left === 1) return T("Pot the remaining ball.");
   return T(state.blackLast ? "Pot the remaining {n} balls — the black goes last." : "Pot the remaining {n} balls.", { n: left });
 }
+/** Progress toward a mode's actual win condition, in player order. */
+export function variantScore(state: State): string {
+  const match = lastMode?.mode.final;
+  if (match) {
+    const score = app.results?.final ?? match;
+    return T("Frame {n} · {you}–{house}", { n: match.you + match.house + 1, you: score.you, house: score.house });
+  }
+  const first = state.players[0], second = state.players[1];
+  if (state.ruleset === "straight" && first && second)
+    return T("{first}–{second} pts · Race to {target}", { first: first.points ?? 0, second: second.points ?? 0, target: state.variants?.target ?? 20 });
+  if (state.ruleset === "killer" && first && second)
+    return T("{first}–{second} lives", { first: first.lives ?? 0, second: second.lives ?? 0 });
+  return "";
+}
+/** A player's name; on a team table the partner at the cue ("Team Ruby · Player 3"). */
+function shooterName(p: State["players"][number]): string {
+  const seats = p.seats, seat = p.seat ?? 0;
+  return seats ? `${T(p.name)} · ${T("Player {n}", { n: seats[seat % seats.length]! })}` : T(p.name);
+}
 /** "Turn: …" or the house aiming; "Finished". */
 export function turnText(state: State): string {
-  if (aiAiming && sess && sess.isAITurn()) return T("House is aiming…");
+  if (aiAiming && sess && sess.isAITurn()) {
+    const rival = state.players[state.current];
+    return rival?.defense ? T("{name} is aiming…", { name: T(rival.name) }) : T("House is aiming…");
+  }
   aiAiming = false;
-  return state.terminal ? T("Finished") : T("Turn: {name}", { name: T(state.players[state.current]!.name) });
+  return state.terminal ? T("Finished") : T("Turn: {name}", { name: shooterName(state.players[state.current]!) });
 }
 export function foulText(f: string): string {
   return T(({ "no-contact": N("cue ball hit nothing"), "wrong-first-contact": N("wrong ball first"),
@@ -484,8 +671,10 @@ export function invalidText(i: string): string {
 export function mirrorText(): string {
   const state = sess?.getState();
   if (!state) return T("No game in progress.");
-  const parts = [objectiveText(state), T("Turn: {name}. Score {n}.", { name: T(state.players[state.current]!.name), n: state.score.total })];
-  if (state.ruleset === "clearance") parts.push(T("{n} shots left.", { n: state.shotsLeft }));
+  const parts = [objectiveText(state), T("Turn: {name}. Score {n}.", { name: shooterName(state.players[state.current]!), n: state.score.total })];
+  const matchProgress = variantScore(state);
+  if (matchProgress) parts.push(matchProgress);
+  if (state.ruleset === "clearance" || state.ruleset === "threeball") parts.push(T("{n} shots left.", { n: state.shotsLeft }));
   if (state.ballInHand) parts.push(T("Ball in hand: place the cue ball anywhere free."));
   const live = state.balls.filter((b) => !b.potted);
   parts.push(T("Balls on table: {list}.", { list: live.map((b) => {
@@ -539,7 +728,9 @@ onAction((e) => {
       break;
     case "shoot":
       // focused buttons take their own Enter / Space / South (never a double commit)
-      if (f && f !== keepsArrows.table) break;
+      // the spin pad and power slider take no Enter of their own: it still strikes
+      if (f && f !== keepsArrows.table && f !== keepsArrows.spin && f !== keepsArrows.power) break;
+      if (playback) { skipReplay(); break; }
       shootOrPlace();
       break;
     case "hint": doHint(); break;

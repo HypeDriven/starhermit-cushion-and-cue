@@ -58,7 +58,7 @@ const start = (shots) => ['frames 10', 'click Start', 'frames 5', `until 120 ${s
   const lines = [
     ...header(['Challenges → House Final: an 8-ball rack against the house champion (skill 0.85), the player', `taking hinted shots, the house its own seeded shots after its pacing, to "${headline}"`]),
     'until 300 Play', 'frames 30', 'click Challenges', 'until 60 Fixed seeds', 'frames 10', 'click House Final', 'until 60 Expected duration',
-    ...start('Shots 0'), ...p.lines, `until 400 ${headline}`, 'frames 30', `expect =${p.result.score.total}`, 'save house-final', 'click =Home', 'until 120 Daily Challenge',
+    ...start('Shots 0'), ...p.lines, `until 400 ${headline}`, 'frames 30', `expect =${Math.max(0, p.result.score.total)}`, 'save house-final', 'click =Home', 'until 120 Daily Challenge',
   ];
   writeFileSync(new URL('house-final.play', out), lines.join('\n') + '\n');
 }

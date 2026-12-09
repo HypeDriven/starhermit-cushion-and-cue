@@ -18,27 +18,19 @@ key KeyH 1
 frames 2
 key ArrowLeft 1
 frames 2
-key ArrowUp 1
+key ArrowDown 1
 frames 2
-key ArrowUp 1
+key ArrowDown 1
 frames 2
-key ArrowUp 1
-frames 2
-key ArrowUp 1
-frames 2
-key ArrowUp 1
-frames 2
-key ArrowUp 1
-frames 2
-key ArrowUp 1
+key ArrowDown 1
 frames 2
 key Enter 1
-frames 267
+frames 281
 expect Score 0 ·
 key KeyH 1
 frames 2
 key Enter 1
-frames 96
+frames 230
 until 300 Lesson complete!
 frames 30
 click =Home
@@ -57,31 +49,17 @@ until 120 Step 1/
 frames 30
 key KeyH 1
 frames 2
-key ArrowLeft 1
+key ArrowDown 1
 frames 2
-key ArrowUp 1
-frames 2
-key ArrowUp 1
-frames 2
-key ArrowUp 1
-frames 2
-key ArrowUp 1
-frames 2
-key ArrowUp 1
-frames 2
-key ArrowUp 1
-frames 2
-key ArrowUp 1
-frames 2
-key ArrowUp 1
+key ArrowDown 1
 frames 2
 key Enter 1
-frames 250
+frames 290
 expect Score 0 ·
 key KeyH 1
 frames 2
 key Enter 1
-frames 149
+frames 191
 until 300 Lesson complete!
 frames 30
 click =Home
@@ -114,19 +92,15 @@ key KeyH 1
 frames 2
 key ArrowUp 1
 frames 2
-key ArrowUp 1
-frames 2
-key ArrowUp 1
-frames 2
-key ArrowUp 1
-frames 2
 key Enter 1
-frames 226
+frames 262
 expect Score 0 ·
 key KeyH 1
 frames 2
+key ArrowDown 1
+frames 2
 key Enter 1
-frames 124
+frames 292
 until 300 Lesson complete!
 frames 30
 click =Home
@@ -171,17 +145,13 @@ key ArrowUp 1
 frames 2
 key ArrowUp 1
 frames 2
-key ArrowUp 1
-frames 2
-key ArrowUp 1
-frames 2
 key Enter 1
-frames 256
+frames 285
 expect Score 0 ·
 key KeyH 1
 frames 2
 key Enter 1
-frames 248
+frames 132
 until 300 Lesson complete!
 frames 30
 click =Home
@@ -206,12 +176,12 @@ frames 20
 key KeyH 1
 frames 2
 key Enter 1
-frames 131
+frames 88
 expect Score 100 ·
 key KeyH 1
 frames 2
 key Enter 1
-frames 121
+frames 140
 until 300 Lesson complete!
 frames 30
 click =Home
@@ -231,12 +201,12 @@ frames 30
 key KeyH 1
 frames 2
 key Enter 1
-frames 106
+frames 80
 expect Score 100 ·
 key KeyH 1
 frames 2
 key Enter 1
-frames 81
+frames 82
 until 300 Lesson complete!
 frames 30
 click =Home

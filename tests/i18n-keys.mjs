@@ -29,7 +29,12 @@ export function contentKeys() {
   C.JOURNEY.forEach((j) => { add(j.name, j.intro); (j.players || []).forEach((p) => add(p.name)); });
   C.CHALLENGES.forEach((c) => { add(c.name, c.blurb); (c.players || []).forEach((p) => add(p.name)); });
   C.LESSONS.forEach((l) => { add(l.title, l.outro); l.steps.forEach((s) => add(s.text)); });
-  C.PRACTICE.forEach((p) => { add(p.name); (C.practiceConfig(p.id, 1).players || []).forEach((q) => add(q.name)); });
+  C.PRACTICE.forEach((p) => {
+    const cfg = C.practiceConfig(p.id, 1);
+    add(p.name, cfg.intro);
+    (cfg.players || []).forEach((q) => add(q.name));
+  });
+  add('Daily bracket');
   C.ACHIEVEMENTS.forEach((a) => add(a.name, a.desc));
   return keys;
 }

@@ -11,7 +11,7 @@ This document describes Cushion & Cue as it ships today, a StarHermit engine scr
 | Genre | Turn-based precision sport (pool / cue sports) |
 | Players | Solo clearance; 8-ball vs deterministic house AI or two-player hotseat on one device |
 | Session length | 1–4 minutes per clearance table, 5–10 minutes per 8-ball match |
-| Platforms | A StarHermit engine script game (engine 1.55.0, host API 1.55, `engine.minor=55`): played natively by the StarHermit client and in browsers by the engine's web runtime (desktop and mobile, portrait and landscape); keyboard, gamepad, mouse, touch |
+| Platforms | A StarHermit engine script game (engine 1.59.0, host API 1.59, `engine.minor=59`): played natively by the StarHermit client and in browsers by the engine's web runtime (desktop and mobile, portrait and landscape); keyboard, gamepad, mouse, touch |
 | Rendering | `starhermit:scene` (three-like): the top-down cue-hall scene in the table's rectangle; menus, HUD and controls are `starhermit:ui` (immediate mode, styled from `assets/ui-style.json`) |
 | Backend | `score-script.js` is the StarHermit platform script (leaderboard posting only); `server.js` is a local dev server; the game is fully playable offline |
 
@@ -19,7 +19,7 @@ This document describes Cushion & Cue as it ships today, a StarHermit engine scr
 
 | Path | Role |
 |---|---|
-| `starhermit.txt` | Manifest: `launch=index.html`, `engine.api=1`, `engine.entry=native/main.ts`, `engine.version=1.55.0`, `engine.minor=55`, `engine.capabilities=platform,storage,clipboard`, the actions with keys and gamepad controls, name/description/owner/`server=score-script.js`/cover |
+| `starhermit.txt` | Manifest: `launch=index.html`, `engine.api=1`, `engine.entry=native/main.ts`, `engine.version=1.59.0`, `engine.minor=59`, `engine.capabilities=platform,storage,clipboard`, the actions with keys and gamepad controls, name/description/owner/`server=score-script.js`/cover |
 | `native/main.ts` | Entry module: screen router, session events, results with progression and achievements, aim / power / spin / place input, fixed-step replay and timers, lifecycle |
 | `native/screens.ts` | Every screen, the game HUD, rails, table region, spin pad, pause and results cards, toasts (`starhermit:ui`); layouts by window size |
 | `native/render.ts` | The cue hall on `starhermit:scene`: table, balls, cue, guide, ghosts, sparks, motes, room; camera view offset into the table rectangle; picking |
@@ -29,7 +29,7 @@ This document describes Cushion & Cue as it ships today, a StarHermit engine scr
 | `native/style.ts`, `native/i18n.ts`, `native/classic.ts` | UI styles and high-contrast tokens; the interface language; the classic scripts loaded with `loadClassic` and their types |
 | `js/rng.js` | `CCRNG`: mulberry32 PRNG, FNV-1a string hash, four derived streams (rules, decor, AV, AI) |
 | `js/rules.js` | `CCRules`: pure deterministic rules + physics engine, legality, fouls, scoring, AI shot solver, hints |
-| `js/content.js` | `CCContent`: ball colours, five themes, 36 journey stages, 5 challenges, 6 lessons, 7 practice presets, daily generator, 6 achievements |
+| `js/content.js` | `CCContent`: ball colours, five themes, 36 journey stages, 7 challenges, a five-room ladder, 6 lessons, 16 practice presets, daily generator, 6 achievements |
 | `js/session.js` | `CCSession`: phase model (preparing → active ↔ paused → resolving → results), AI pacing on injectable timers, undo stack, lesson tracking, stars, replay envelope, save merge |
 | `js/progress.js` | `CCProgress`: the checksummed save document, merge, recording a finished game, unlocks, the old settings' mapping |
 | `assets/ui-style.json` | `starhermit css` output of `tools/ui-style.css` (the old `css/style.css`, class-based) |
@@ -49,11 +49,11 @@ This document describes Cushion & Cue as it ships today, a StarHermit engine scr
 2. **Aim like a player, not a spreadsheet.** The primary interaction is dragging on the cloth from the cue ball; the guide line, ghost ball and pocket glow show where the cue ball goes, not where the object ball ends up. Rules in: one drag to aim, one slider for power, one pad for spin, a hint that only sets the aim. Rules out: trajectory prediction of object balls, auto-aim, precision numeric entry as the main path.
 3. **One rule at a time.** Learn lessons, journey intros and the black-last flag each add exactly one idea; mastery stages recombine what has been taught before anything new appears. Rules in: lessons that require the player to perform the rule, journey intros only on stages that introduce something. Rules out: tooltips that solve the shot, stages that mix a new rule with a new opponent.
 4. **Quiet hall, honest feedback.** Amber-on-walnut palette, no music bed, a low room tone, and short material transients tied to physics events; fouls buzz, wins get four rising notes. Rules in: every input has an audible and visible acknowledgement, all cues also appear as text (toasts, announcements). Rules out: spectacle that hides state — particles and shake are tiered, disabled under reduced motion, and never gate readability.
-5. **Fair by construction.** Daily tables come from a hash of the date, practice from a fresh seed, journey/challenges from fixed seeds; the house AI draws its imprecision from a seed-and-shot-count stream, so a replayed session is identical. Rules in: inspectable seeds, no hidden boosts, undo disabled only where the mode is ranked. Rules out: rubber-banding, adaptive difficulty, anything purchasable.
+5. **Fair by construction.** Daily tables come from a hash of the date, practice from a fresh seed, journey/challenges from fixed seeds; the house AI draws its imprecision from a seed-and-shot-count stream, so a replayed session is identical. Rules in: inspectable seeds, no hidden boosts, undo disabled only where the mode is ranked. Practice rivals use disclosed, fixed strategy thresholds. Skill and shot physics stay constant throughout a frame.
 
 ## 3. Player experience
 
-**Target player.** Someone who enjoys pool's feel but has minutes, not hours: short deterministic tables with a par, a clear next stage, and a house opponent that gets better only when they say so.
+**Target player.** Someone who enjoys pool's feel but has minutes, not hours: short deterministic tables with a par, a clear next stage, and a choice of house opponent or adaptive rival.
 
 **First 60 seconds** (a fresh save, `main.ts openPlay` → `openSetup` → `startGame`):
 1. Home shows the key-art hero and a dominant **Play** button. Play opens the setup card for journey stage 1, *First Stroke* (3 balls, 5 shots, solo, "No" ranked, hints + undo on) with its intro line: "Pot every ball before you run out of shots. Aim with a drag, set power, and strike."
@@ -94,6 +94,16 @@ Legality is judged against the targets computed *before* the shot. Fouls, in the
 - **Clearance** (solo): every non-potted ball is a target, except the 8 while `blackLast` and other balls remain. Each shot decrements `shotsLeft`. Terminal: `table-clear` (all targets gone, or black potted last without foul), `shot-limit`, `black-early`, `black-scratch`. A foul never passes the turn but grants ball in hand.
 - **8-ball** (two players): open table until the first legal pot after the break, which assigns groups (`groups` event). Targets: on an open table any ball but the 8; then the player's group; then the 8 once seven of the group are down. Potting the 8 on the break re-spots it on the foot spot (`respotEight`); otherwise 8 potted = `eight-complete` (win) if the group was cleared and no foul, `eight-scratch` (loss) on a foul, `eight-early` (loss) otherwise. After a foul the opponent gets ball in hand; after a shot with no own-group pot the turn passes; a legal pot keeps the turn. `resigned` awards the win to the opponent.
 
+### Practice rivals
+
+Mara and Nico play unranked eight-ball from Practice. Mara looks for a safety once two balls from the player’s group are down. Nico keeps attacking more often and looks for safeties once four are down. On an eligible turn, the AI tests a bounded set of strokes against the table physics and prefers legal shots that block or leave a harder direct pot. Straightforward pots and a chance to finish on the 8 take priority. Setup explains how a safety affects the next shot, and a notice names the rival after a safety settles.
+
+During play, fouls, hints and a Checkpoint Rack reset appear in the action rail’s message line. With the cue ball in hand the line says to place it until a spot is chosen. A table view taller than it is wide turns the camera a quarter so the table stands upright, seen nearly from above. Ball in hand starts with a free spot already marked, so Place here is available at once. Hint sets angle, power and spin. On assisted tables (Learn, journey stages 1–18, ladder rooms 1–2, solo warm-up, casual match) an orange line shows where the first ball hit will roll. Stage 1 shows a coaching line until the first shot. A won table keeps its best score (`pb:<table id>` in the save), shown on setup and results for journey, challenge, daily and ladder tables. A negative score is shown as 0. Each turn starts aimed at the nearest legal ball. A Hint never suggests a fouling shot, and a table cleared with the Hint earns two stars at most, a challenge or daily one star, and records no best score (the results card says so). Challenges have no Undo. A portrait window keeps the table upright (view narrower than 1.35:1). Stage 1's first shot starts already lined up to pot. Foul messages appear when the shot's replay ends. Balls are drawn 1.15× (upright table 1.3×) their physical radius. On the results card Next has the initial focus when offered. A drag that starts within 0.13 m of the cue ball is a pull-back stroke: it aims away from the finger, pull length sets power (0.08–1.18 m), releasing strikes and returning to the ball cancels; the cue stick is drawn further back with more power. Portrait phones have two Fine aim buttons (3 mrad a press). Enter strikes even while the spin pad or power slider holds focus, and during a replay it skips the replay. The objective, score and Shoot control stay visible.
+
+### Club Final
+
+Practice offers an unranked best-of-three against the house. The player breaks the first and third frames and the house breaks the second. Each frame uses a fresh rack from the final’s original seed. The score carries between frames. Returning to Club Final resumes the same unfinished frame from its break with the saved match score. A completed final clears the checkpoint.
+
 ### Scoring (`addScore`, `finish`) — integers
 `total = pots + winBonus + shotBonus + foulPenalty` with +100 per potted object ball (any group), +500 on `table-clear`/`eight-complete`, +50 per unused shot on a clearance win, −75 per fouled shot. **Worked example** (journey stage 1, shot limit 5, par 3): three pots in four shots, no fouls → pots 300 + win 500 + shot bonus 1 × 50 + 0 = **850**. Stars (`session.js starsFor`): clearance win at or under par = 3, within par + 2 = 2, otherwise 1, loss = 0; 8-ball: 3 if the human wins, 1 otherwise (hotseat always 1). The example scores 2 stars (4 ≤ 3 + 2).
 
@@ -114,8 +124,9 @@ One master seed per config; `derive(seed, STREAM_*)` yields independent mulberry
 | Journey | Home → Journey | 36 authored stages (`content.js J`): 31 clearance tables from 3 balls/5 shots up to 10 balls/10 shots, 5 house matches at AI skill 0.25 → 0.80, five mastery stages (10, 18, 25, 31, 36); themes advance every ~9 stages | on / on | no |
 | Daily Challenge | Home → Daily | One clearance per UTC day: `hashString('cushion-and-cue-daily-v1-' + date)` picks 5–7 balls, black-last 50 %, shot limit n + 2, par n + 1, a random theme | off / on | yes (label only) |
 | Learn | Home → Learn | Six lessons: Aim and strike, Power control, Follow and draw, Side spin, Fouls and ball in hand (starts in hand), The 8 goes last. Steps advance on a required event (`shot`, `pot`, `place`, `spin-top`, `spin-side`, `clear`) | on / on | no |
-| Practice | Home → Practice | Solo Warm-up/Club/Pro (4/7/10 balls), Match vs Casual/League/Shark AI (0.3/0.6/0.85), Two players hotseat; seed = `Date.now() ^ random` | on / on | no |
-| Challenges | Home → Challenges | Sprint Six, Black Watch, Sharpshooter (9 balls in 8 shots), Marathon, House Final (AI 0.85); fixed seeds, stars saved under `ch:<id>` | on / on | no |
+| Practice | Home → Practice | Solo Warm-up/Club/Pro (4/7/10 balls), Match vs Casual/League/Shark AI (0.3/0.6/0.85), Two players hotseat, Team table (3 vs 3: Team Ruby seats players 1/3/5, Team Jade 2/4/6; one 8-ball frame, each team's partners take turns at the cue and the turn line names the shooter, e.g. "Team Ruby · Player 3"; config `players[].seats`, state `seat` rotates when the turn passes); seed = `Date.now() ^ random` | on / on | no |
+| Challenges | Home → Challenges | Sprint Six, Black Watch, Sharpshooter (9 balls in 8 shots), Marathon, Crowded Rumble (14 balls incl. the black in 16 shots), House Final (AI 0.85); fixed seeds, stars saved under `ch:<id>` | off / on | no |
+| Ladder | Home → Ladder | Five rooms (themes 1–5), each a bracket of three frames: round 1 a clearance (3 + room balls), round 2 a black-last clearance (4 + room balls), round 3 an 8-ball frame against the house (skill 0.2 + 0.15 × room); fixed seeds `7000 + room × 10 + round`. Winning a frame (`youWon`) saves `ld:ld-<room>-<round>`; a round opens after the earlier rounds of its room, a room after all three frames of the room below (`ladderRoomOpen`). A daily bracket of the same three rounds, seeded by the UTC date and played in the highest open room, saves its rounds won under `ld:daily-<date>`; each win offers Next to the following round or room | on / on | no |
 
 Unlocks: journey stage *n* unlocks once stage *n − 1* has ≥ 1 star (`journeyUnlocked`). Best stars per stage/challenge are kept. The setup screen shows rules, expected duration, players, ranked flag and assists before Start. Themes carry `unlockStars` values (0/10/25/45/70) but the Settings theme list offers all five regardless. Achievements (`updateProgression`, idempotent): First Clear, Match Winner, Spin Graduate (all lessons), Regular (daily on three days), Mastery Gold (3★ on all mastery stages), Century Break (100 career pots).
 
@@ -126,7 +137,7 @@ Actions (`starhermit.txt`; players rebind keys and pads in the runtime's Options
 | Action | Keys | Gamepad | Touch / pointer | Feedback |
 |---|---|---|---|---|
 | `aim_left` / `aim_right` | ←/→ = 8 mrad, with `fine_aim` held (Shift; left shoulder on a pad) 1 mrad; held keys repeat after 0.4 s, 30 a second (fixed steps) | D-pad / left stick left, right (left shoulder held: fine) | Drag on the table from anywhere: the aim points from the cue ball to the pointer | Guide line, ghost ring at the first ball hit, cue stick, pocket glow when the guide ends near a pocket, "Aim: x.xx rad · Power n%" readout, tick on release |
-| `power_up` / `power_down` | ↑/↓, +/−, Num +/− = 2.5 % (repeat as above) | D-pad / left stick up, down | Power slider 0–100 % (44 px tall) | Percentage label, readout |
+| `power_up` / `power_down` | ↑/↓, +/−, Num +/− = 2.5 % (repeat as above) | D-pad / left stick up, down | Power slider 0–100 % (44 px tall) | Percentage label |
 | Spin | the spin pad: when focused ←→↑↓ = 10, 0/Home = reset | (pad focus by Tab / D-pad navigation) | Spin pad press or drag | Marker moves, "follow 30, left 20" text and the pad's description |
 | `shoot` | Enter, Space (when no button has focus) | A (South) | Shoot button (full width on narrow layouts) | Click, cue strike, replay, controls disabled, Skip replay appears |
 | Place (ball in hand) | Tap/click a free spot then "Place here", or `shoot`; `hint` proposes a spot | A places, Y proposes | Same | Ghost cue ball, "Place here", place sound, "Cue ball placed." |
@@ -144,9 +155,9 @@ Input locking (`main.ts canAct`, `session.js command`): while a shot replays, Sh
 
 - **Home:** the key-art hero with the title and tagline, the menu (Play primary), and beside it (wider than 700 px) or below it the player name, the account line, Sign in / Invite a friend and the progress line. Windows under 640 px tall (and phone landscape) show the menu two buttons across and a shorter hero so it fits without scrolling.
 - **Lists, setup, settings, help:** content up to 860 px wide on the page colour; content taller than the window scrolls while the footer (Back; Start + Back on setup) stays below it.
-- **Game, wide (≥ 1024 px):** top bar (objective, turn, score) over three columns: objective rail 230 px (objective, shots, legal-target chips, simulated table time) · table · action rail 280 px (lesson banner, Pause/Hint/Undo/Skip, power, spin pad, aim readout, Place/Shoot pinned to its bottom; the rest scrolls on short windows).
+- **Game, wide (≥ 1024 px):** top bar (objective, turn, score) over three columns: objective rail 230 px (objective, shots, legal-target chips) · table · action rail 280 px (lesson banner, Pause/Hint/Undo/Skip, power, spin pad, messages, Place/Shoot pinned to its bottom; the rest scrolls on short windows).
 - **Landscape under 1024 px** (and phone landscape, height ≤ 500 px): the table beside a 280 px (phone landscape 220 px) action column; the objective rail is a drawer (Objective button in the top bar, Close inside).
-- **Portrait under 1024 px:** the action rail wraps below the table (buttons, then power and spin side by side, the readout, Shoot full width). On a portrait phone (≤ 700 px) the table keeps an 8:5 aspect and at most 58 % of the height and the tray fills the rest, Shoot at the bottom under the thumb. The top bar wraps to two lines.
+- **Portrait under 1024 px:** the action rail wraps below the table (buttons, then power and spin side by side, messages, Shoot full width). On a portrait phone (≤ 700 px) the table takes all the height the tray leaves (at most 1.9 × its width), key badges are hidden and the tray fills the rest, Shoot at the bottom under the thumb. The top bar wraps to two lines.
 - **Left-handed** (Settings) mirrors the rails and the drawer side.
 - **Toasts** sit bottom-centre (up to 640 px, wrapped), drawn over everything without taking the pointer, 3.2 s each, at most four.
 - **Cards:** pause and results are modal dialogs (nothing behind takes input) up to 480 px wide and 90 % of the height; a taller body scrolls while the buttons stay below it. The results card's win banner shows on a win when the window is at least 560 px tall; its buttons are Retry, Next (the next journey stage, once unlocked) and Home.
@@ -167,7 +178,7 @@ Input locking (`main.ts canAct`, `session.js command`): while a shot replays, Sh
 
 **Graphics.** The table scene uses ACES filmic tone mapping, a hemisphere fill, a warm key light whose shadow box is fitted to the table, and on Detailed a soft spot pool over the table so the room falls into shade (three.js's light intensities ÷ π, the engine's units). Image-based lighting (`PMREMGenerator.fromScene(new RoomEnvironment(renderer))`) gives the balls, lacquered rails and diamond sights reflections, with the browser build's per-material `envMapIntensity`. Balls wear an equirectangular skin with the number disc facing up; 9–15 are white with a coloured stripe band; Detailed balls are clear-coated `MeshPhysicalMaterial` on High/Ultra with a soft contact shadow. Detailed also adds procedural wood grain with clear-coat on the rails, mother-of-pearl diamond sights (one instanced draw), leather pocket lips, a plank floor and a theme-coloured rug, and a turned cue (ebony butt, brass joint, maple shaft, ferrule, blue tip). Post effects are the renderer's: `renderer.ao` (GTAO settings of the old pass), `renderer.bloom` (threshold 0.92, so only glints bloom), `renderer.grade` (the old S-curve, +10 % saturation, warm highlights / cool shadows, 0.3 vignette) and `renderer.antialias`. Dust motes drift over the rails (never over the cloth) and legal-target rings breathe. Overlays (aim line, ghost ring, target rings, pocket glow) are not tone-mapped. The menus are UI, so graphics affect only the table.
 
-**Graphics levels** (`native/quality.ts`). The runtime's Options › Graphics own Auto and the level choice, render scale and the pixel-ratio cap, adaptive resolution, the frame-rate limit and readout, and the MSAA samples per level. The engine-owned effects come from the frame's level (`levelSettings()`): shadows and the key light's map size, AO resolution and samples, bloom resolution, the grade, anti-aliasing, the texture-size cap and the cloth's and balls' anisotropic filtering. The game's art (materials, detail, reflections, particles, segments, skins) follows `frame().quality` (the tier); it rebuilds the room, table and balls when the level changes. The browser build's per-category overrides, render-scale slider and GPU summary are not offered. Physics and rules are identical on every level.
+**Graphics options** (`native/quality.ts`). The runtime’s Options › Graphics provides Auto and Custom, including individual settings for shadows, anti-aliasing, ambient occlusion, bloom and color grading. The runtime also controls render scale, adaptive resolution and the frame-rate limit. The engine-owned effects come from the frame's level (`levelSettings()`): shadows and the key light's map size, AO resolution and samples, bloom resolution, the grade, anti-aliasing, the texture-size cap and the cloth's and balls' anisotropic filtering. The game's art (materials, detail, reflections, particles, segments, skins) follows `frame().quality` (the tier); it rebuilds the room, table and balls when the level changes. Physics and rules are identical on every level.
 
 | Tier (anchor level) | Shadows | AO | Bloom / grade | AA | Reflections, detail | Particles | Materials | Ball segments / skin | Merged table | Sparks / motes (× up to 4 by level) |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -278,19 +289,20 @@ QA bar as checkable statements: the first stage's setup intro and the HUD object
 
 - No `knownissues.md` exists for this game.
 - Themes list `unlockStars` but the Settings menu does not gate them; unlock values are informational. Content themes on stages and dailies are not applied (the table uses the Settings theme), as in the browser build.
-- The 8-ball house AI never uses spin and plays no safeties beyond rolling into the nearest legal ball; at skill ≥ 0.8 it is accurate but tactically naive.
+- House opponents and adaptive rivals currently play unspun strokes. The fixed house profiles try direct pots and otherwise roll into a legal ball.
 - Ball-in-hand after a foul allows placement anywhere on the table (no behind-the-head-string rule), including in 8-ball after the break.
-- Physics is a 2D disc model: no jump, massé, throw or cloth nap; side spin acts only at cushion contact and follow/draw only at the first contact.
+- Physics is a 2D disc model: no jump, throw or cloth nap; side spin acts at cushion contact and follow/draw at the first contact. Swerve: with follow of 40 or more and any side spin, the cue ball's heading turns toward the spin side (right of travel for positive side) at 0.7 rad/s × follow × side until it first touches a ball; speed is unchanged and the shot stays deterministic.
 - Hotseat 8-ball shows "Turn: Player 1/2" but both players share the same hint, undo and score display; scoring is per table, not per player (an 8-ball loss still shows the table's pots and win bonus).
 - During a replay the HUD already shows the shot's outcome (score, shots, ball in hand), as the browser build did.
 - `server.js` sessions are in-memory only and the client does not use them.
 - Bindings players saved for the browser build's camelCase action names do not carry over (actions are lower-case now); guests' browser-only progress cannot migrate.
-- Felt sheen and the browser build's per-category graphics overrides are not available on the engine (see §8).
+- Felt sheen is unavailable on the engine (see §8).
 
 ## 17. Design intent not yet implemented
 
 - A per-day daily leaderboard and achievement submission through the StarHermit API, with the replay envelope attached to each ranked score.
 - Theme unlocks by star count, surfaced in Settings.
+- Online frames against another person, a spectator seat and level-matched online opponents (these need a hosted matchmaking service, which this offline game does not have).
 - Hosted matches (invitations, reconnect) on top of the existing `server.js` session API.
 - Per-player score in hotseat and a behind-the-head-string placement rule after a break foul.
 
@@ -306,9 +318,9 @@ The string tables include complete regional variants for `fr-BE`, `de-BE`, `en-S
 
 <!-- regional-localization:end -->
 
-## Engine 1.55.0
+## Engine 1.59.0
 
-Browser play uses the StarHermit 1.55.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
+Browser play uses the StarHermit 1.59.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
 
 The help screen replays through retained native UI while its contents, options, layout and key bindings are unchanged.
 
@@ -318,4 +330,4 @@ Higher graphics tiers use native per-object motion blur for moving pieces and ef
 
 On engine 1.53.0 and later, browser play through WebGL 2 compiles a frame's shader programs together and holds that frame until they are linked, blends skinned meshes in one pass, reuses the window pass's depth, and uses a hardware WebGL 2 context when WebGPU's adapter is software.
 
-On engine 1.55.0 (host API minor 55), slow devices get the engine's resolution and quality budget at the lowest graphics levels.
+Auto can use the platform’s recommendation for the current device and frame-rate limit. Players can opt out of performance sharing in Options › Online.

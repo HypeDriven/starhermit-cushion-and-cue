@@ -14,7 +14,7 @@ measure start
 key KeyH 1
 frames 2
 key Enter 1
-frames 113
+frames 120
 expect Score 100 ·
 key KeyH 1
 frames 2
@@ -24,8 +24,41 @@ key ArrowUp 1
 frames 2
 key ArrowUp 1
 frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
 key Enter 1
-frames 141
-expect Score 200 ·
+frames 178
 frames 300
 measure stop

@@ -1,7 +1,7 @@
 // Plans a keyboard playthrough of one table for the play scripts, with the
 // rules engine the game ships (js/rules.js, js/session.js): each player shot
-// is the Hint's aim (H) nudged by whole aim steps (←/→, 8 mrad) and the
-// power stepped from the last (↑/↓, 2.5 %), the first nudge nearest the
+// is the Hint's aim and power (H) nudged by whole aim steps (←/→, 8 mrad) and
+// power steps (↑/↓, 2.5 %), the first nudge nearest the
 // hint whose simulated shot pots a legal ball without a foul (else the best
 // scoring one); ball in hand takes the Hint's spot (H, then Enter). The
 // house's turns are the session's own AI, run here with the same pacing in
@@ -121,6 +121,8 @@ export function planTable(cfg, { lesson = null, maxShots = 40, spin = null, quie
     }
     const hint = Rules.hint(st).shot;
     key('KeyH');
+    power = hint.power; // the Hint sets the power (and spin, when it uses any)
+    if (hint.spinTop || hint.spinSide) { spinTop = hint.spinTop || 0; spinSide = hint.spinSide || 0; }
     const c = chooseShot(st, hint.angle, power, spinTop, spinSide, quietFirst && shots === 0);
     for (let i = 0; i < Math.abs(c.dk); i++) key(c.dk > 0 ? 'ArrowLeft' : 'ArrowRight');
     for (let p = power; p !== c.power; p += c.power > p ? POWER_STEP : -POWER_STEP) key(c.power > p ? 'ArrowUp' : 'ArrowDown');
@@ -131,7 +133,7 @@ export function planTable(cfg, { lesson = null, maxShots = 40, spin = null, quie
     shots++;
     lines.push('key Enter 1');
     wait(settle() + 40);
-    if (!result) lines.push(`expect Score ${sess.getState().score.total} ·`);
+    if (!result) lines.push(`expect Score ${Math.max(0, sess.getState().score.total)} ·`);
   }
   if (!result) throw new Error(`no result within ${maxShots} shots`);
   return { lines, result, state: sess.getState() };

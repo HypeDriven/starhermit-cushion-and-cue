@@ -23,21 +23,23 @@
   // Stars for a finished state relative to its config.
   function starsFor(cfg, state) {
     if (!state.terminal) return 0;
-    if (state.ruleset === 'eightball') {
+    if (state.players.length > 1) {
       var winner = state.terminal.winner;
       var human = null;
       for (var i = 0; i < state.players.length; i++) if (!state.players[i].ai) { human = state.players[i]; break; }
       if (!human) return 1; // hotseat: either side winning counts
       return winner === human.id ? 3 : 1;
     }
-    if (state.terminal.reason !== Rules.TERMINAL.CLEAR) return 0; // clearance loss: no stars
+    if (state.terminal.reason !== Rules.TERMINAL.CLEAR && state.terminal.reason !== Rules.TERMINAL.THREE_DONE) return 0;
     var par = (cfg && cfg.par && cfg.par.shots) || 0;
-    if (par && state.shotCount <= par) return 3;
-    if (par && state.shotCount <= par + 2) return 2;
+    var shots = state.checkpoint ? state.checkpoint.shotLimit - state.shotsLeft : state.shotCount;
+    if (par && shots <= par) return 3;
+    if (par && shots <= par + 2) return 2;
     return 1;
   }
 
   function create(cfg, opts) {
+    var hinted = false; // a clear that used the Hint earns two stars at most
     opts = opts || {};
     var lesson = opts.lesson || null;      // CCContent lesson object
     // AI pacing timers: setTimeout by default; the engine client passes
@@ -110,15 +112,17 @@
         ruleset: s.ruleset,
         terminal: s.terminal,
         winner: s.terminal.winner || null,
-        youWon: s.ruleset === 'eightball'
+        youWon: s.players.length > 1
           ? s.terminal.winner === (s.players[0].ai ? null : s.players[0].id)
-          : s.terminal.reason === Rules.TERMINAL.CLEAR,
+          : s.terminal.reason === Rules.TERMINAL.CLEAR || s.terminal.reason === Rules.TERMINAL.THREE_DONE,
         score: {
           pots: s.score.pots, winBonus: s.score.winBonus, shotBonus: s.score.shotBonus,
           foulPenalty: s.score.foulPenalty, total: s.score.total
         },
-        stars: starsFor(cfg, s),
-        shots: s.shotCount,
+        // goals that compare players (challenge, daily) give a hinted clear one star
+        stars: hinted ? Math.min(cfg.kind === 'challenge' || cfg.kind === 'daily' ? 1 : 2, starsFor(cfg, s)) : starsFor(cfg, s),
+        hinted: hinted,
+        shots: s.checkpoint ? s.checkpoint.shotLimit - s.shotsLeft : s.shotCount,
         pots: s.players.reduce(function (n, p) { return n + p.pots; }, 0),
         fouls: s.foulsLog.length,
         elapsedTicks: s.tick,
@@ -146,6 +150,13 @@
       return false;
     }
 
+    function shootAI() {
+      var player = state.players[state.current];
+      var shot = cfg.kind === 'final' && !state.breakDone
+        ? { angle: 0, power: 850 } : Rules.computeAIShot(state, player.skill != null ? player.skill : 0.5, player.defense);
+      applyValidated({ type: 'shoot', angle: shot.angle, power: shot.power, spinTop: 0, spinSide: 0 }, null, true, shot.safety);
+    }
+
     function scheduleAI() {
       // never let two AI turns be queued at once (e.g. resume + ackResolved)
       if (aiTimer) { timers.clear(aiTimer); aiTimer = null; }
@@ -161,20 +172,16 @@
           aiTimer = timers.set(function () {
             aiTimer = null;
             if (!isAITurn() || phase !== 'active') return;
-            var shot = Rules.computeAIShot(state, state.players[state.current].skill != null
-              ? state.players[state.current].skill : 0.5);
-            applyValidated({ type: 'shoot', angle: shot.angle, power: shot.power, spinTop: 0, spinSide: 0 }, null, true);
+            shootAI();
           }, AI_THINK_MS);
         } else {
-          var shot2 = Rules.computeAIShot(state, state.players[state.current].skill != null
-            ? state.players[state.current].skill : 0.5);
-          applyValidated({ type: 'shoot', angle: shot2.angle, power: shot2.power, spinTop: 0, spinSide: 0 }, null, true);
+          shootAI();
         }
       }, AI_THINK_MS);
     }
 
     // Shared path for player + AI commands. Returns the rules result or null.
-    function applyValidated(cmd, actionId, isAI) {
+    function applyValidated(cmd, actionId, isAI, safety) {
       if (!state) return null;
       var res = Rules.applyCommand(state, cmd);
       if (!res.ok) {
@@ -192,8 +199,8 @@
         replay.stateHashes.push(Rules.hashState(state));
       }
       lessonCheck(res.events, cmd);
-      emit('applied', { command: cmd, events: res.events, physics: res.physics || [], trace: res.trace, state: state, ai: !!isAI });
-      if (!maybeFinish() && !res.trace) scheduleAI();
+      emit('applied', { command: cmd, events: res.events, physics: res.physics || [], trace: res.trace, state: state, ai: !!isAI, safety: !!safety });
+      if (!maybeFinish() && !res.trace && !isAI) scheduleAI();
       // shots with a trace: UI plays it, then calls ackResolved() → scheduleAI
       return res;
     }
@@ -215,6 +222,7 @@
           terminal: null
         };
         undoStack = [];
+        hinted = false;
         lessonStep = 0; lessonDone = false;
         result = null; lastActionId = null; pendingResolve = false;
         if (aiTimer) { timers.clear(aiTimer); aiTimer = null; }
@@ -275,6 +283,7 @@
       hint: function () {
         if (!state || state.terminal || !state.mechanics.hint) return null;
         var h = Rules.hint(state);
+        if (h && h.shot) hinted = true;
         emit('hint', h);
         return h;
       },

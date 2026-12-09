@@ -133,7 +133,7 @@ function driveAI(cfg, maxShots) {
       state = r.state;
       continue;
     }
-    const shot = Rules.computeAIShot(state, skill);
+    const shot = Rules.computeAIShot(state, skill, cur.defense);
     for (const v of [shot.angle, shot.power]) {
       if (!Number.isFinite(v)) return { state, steps, error: 'NaN shot' };
     }

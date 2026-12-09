@@ -51,10 +51,10 @@ import { SH, T } from "./i18n.ts";
 import * as platform from "./platform.ts";
 import * as render from "./render.ts";
 import {
-  aim, app, toast, doHint, doUndo, goBack, keepsArrows, lessonEvent, lessonText, mirrorText, nextStage, objectiveText,
-  openDaily, openHelp, openLesson, openPlay, openPractice, openSettings, openSetup, pauseGame, pauseToSettings, pendingConfig,
+  aim, aimBy, app, toast, doHint, doUndo, finalFinished, finalHeadline, finalScore, goBack, keepsArrows, lessonEvent, lessonText, mirrorText, nextFinalFrame, nextStage, objectiveText,
+  openBracket, openDaily, openFinal, openLadder, openHelp, openLesson, openPlay, openPractice, openSettings, openSetup, utcToday, pauseGame, pauseToSettings, pendingConfig,
   pendingMode, placePoint, quitToHome, replaying, restartGame, resultsHeadline, resumeGame, retryGame, sess, setPower, setSpin,
-  showScreen, skipReplay, startGame, tablePointer, toggleDrawer, tryPlace, tryShoot, turnText, settings,
+  showScreen, skipReplay, startGame, tableNoticeText, tablePointer, toggleDrawer, tryPlace, tryShoot, turnText, variantScore, settings,
 } from "./main.ts";
 import { COLORS, COLORS_HC } from "./style.ts";
 
@@ -181,13 +181,14 @@ function starGlyphs(n: number): Glyph[] { return [0, 1, 2].map((i) => (i < n ? "
 // ------------------------------------------------------------------ the frame
 function firstFocus(): string | null {
   if (app.overlay === "pause") return "btn-resume";
-  if (app.overlay === "results") return "btn-retry";
+  if (app.overlay === "results") return app.results?.next ? "btn-next" : "btn-retry";
   switch (app.screen) {
     case "home": return "btn-play";
     case "journey": return "journey-0";
     case "learn": return `lesson-${Content.LESSONS[0]!.id}`;
-    case "practice": return `practice-${Content.PRACTICE[0]!.id}`;
+    case "practice": return "practice-match-nine";
     case "challenge": return `challenge-${Content.CHALLENGES[0]!.id}`;
+    case "ladder": return "ladder-1-1";
     case "setup": return "setup-start";
     case "settings": return "set-theme";
     case "help": return "btn-help-back";
@@ -212,6 +213,7 @@ function drawScreensImmediate(): void {
       case "learn": learnScreen(L); break;
       case "practice": practiceScreen(L); break;
       case "challenge": challengeScreen(L); break;
+      case "ladder": ladderScreen(L); break;
       case "setup": setupScreen(L); break;
       case "settings": settingsScreen(L); break;
       case "help": helpScreen(L); break;
@@ -305,6 +307,7 @@ function homeScreen(L: Layout): void {
           { id: "btn-journey", text: T("Journey"), act: () => showScreen("journey") },
           { id: "btn-learn", text: T("Learn"), act: () => showScreen("learn") },
           { id: "btn-practice", text: T("Practice"), act: () => showScreen("practice") },
+          { id: "btn-ladder", text: T("Ladder"), act: () => showScreen("ladder") },
           { id: "btn-challenge", text: T("Challenges"), act: () => showScreen("challenge") },
           { id: "btn-settings", text: T("Settings"), style: ["btn", "btn-ghost"], act: openSettings },
           { id: "btn-help", text: T("Help"), style: ["btn", "btn-ghost"], act: openHelp },
@@ -384,13 +387,45 @@ function practiceScreen(L: Layout): void {
   page("practice", L, (w) => {
     h2(T("Practice"), "practice-title");
     para(T("Unranked. Undo and hints are on; nothing here affects your rating."), w, "muted", "practice-blurb");
+    flow("table-modes", Content.PRACTICE.filter((p) => p.ruleset !== "eightball" && p.ruleset !== "clearance")
+      .map((p) => ({ id: `practice-${p.id}`, text: T(p.name), act: () => openPractice(p.id) })), w);
     ui.column("practice-list", () => {
       for (const p of Content.PRACTICE) {
-        const sub = p.ruleset === "eightball" ? T("8-ball") : T("{balls} balls · {shots} shots", { balls: p.nBalls!, shots: p.shotLimit! });
+        if (p.ruleset !== "eightball" && p.ruleset !== "clearance") continue;
+        const saved = p.id === Content.FINAL_ID ? platform.savedFinal() : null;
+        const sub = p.id === Content.FINAL_ID ? (saved ? finalScore(saved) : T("Best of 3"))
+          : p.defense ? T("8-ball · Adaptive rival") : p.ruleset === "eightball"
+          ? T("8-ball") : T("{balls} balls · {shots} shots", { balls: p.nBalls!, shots: p.shotLimit! });
         cardButton(`practice-${p.id}`, T(p.name), T(p.name), sub, null, w, false, () => openPractice(p.id));
       }
     }, { spacing: 8, width: w });
   }, backBtn("practice"));
+}
+function ladderScreen(L: Layout): void {
+  const save = platform.save();
+  page("ladder", L, (w) => {
+    h2(T("Ladder"), "ladder-title");
+    para(T("Win all three frames of a room to move up to the next one. A new daily bracket waits in your highest room."), w, "muted", "ladder-blurb");
+    const top = Progress.ladderTopRoom(save), today = utcToday(), won = Progress.bracketWon(save, today);
+    ui.column("ladder-list", () => {
+      h2(T("Daily bracket"), "bracket-title");
+      for (let round = 1; round <= 3; round++) {
+        const open = round === won + 1, done = round <= won;
+        const name = T("Round {n}", { n: round });
+        cardButton(`bracket-${round}`, `${name}, ${done ? T("Completed") : open ? name : T("Locked")}`, name, T(Content.THEMES[top - 1]!.name), done ? ["check"] : open ? null : ["lock"], w, !open, () => openBracket(round));
+      }
+      for (let room = 1; room <= Content.LADDER_ROOMS; room++) {
+        h2(T("Room {n}: {name}", { n: room, name: T(Content.THEMES[room - 1]!.name) }), `ladder-room-${room}`);
+        for (let round = 1; round <= 3; round++) {
+          const open = Progress.ladderRoundOpen(save, room, round), done = Progress.ladderWon(save, room, round);
+          const name = T("Round {n}", { n: round });
+          const cfg = Content.ladderConfig(room, round);
+          const sub = round === 3 ? T("8-ball match") : T("{balls} balls · {shots} shots", { balls: cfg.ballNumbers!.length, shots: cfg.shotLimit! });
+          cardButton(`ladder-${room}-${round}`, `${name}, ${done ? T("Completed") : open ? name : T("Locked")}`, name, sub, done ? ["check"] : open ? null : ["lock"], w, !open, () => openLadder(room, round));
+        }
+      }
+    }, { spacing: 8, width: w });
+  }, backBtn("ladder"));
 }
 function challengeScreen(L: Layout): void {
   const save = platform.save();
@@ -412,14 +447,22 @@ function setupScreen(L: Layout): void {
   if (!cfg) { showScreen("home"); return; }
   page("setup", L, (w) => {
     h2(cfg.date ? T("Daily — {date}", { date: cfg.date }) : cfg.name ? T(cfg.name) : T("Set up"), "setup-title");
-    const rules = cfg.ruleset === "eightball"
+    const pb = platform.save().journeyStars["pb:" + cfg.id] ?? 0;
+    if (pb > 0) para(T("Best on this table: {n}", { n: pb }), w, "achievement", "setup-best");
+    const ruleSummary: Record<string, string> = {
+      nineball: T("Hit the lowest ball first. A legal pot of the 9 wins."),
+      straight: T("Each legal pot earns a point. Fourteen down brings a new rack. First to {n} wins.", { n: cfg.pointTarget ?? 20 }),
+      killer: T("Take one shot each. A miss or foul costs a life. Last player with lives wins."),
+      threeball: T("Clear the short rack, with the 3 last, in {n} shots.", { n: cfg.shotLimit ?? 8 }),
+    };
+    const rules = cfg.calledOrder ? T(cfg.blurb ?? "") : ruleSummary[cfg.ruleset] ?? (cfg.ruleset === "eightball"
       ? T("8-ball: pot your group, then the 8. Fouls give ball in hand.")
       : cfg.shotLimit
         ? T(cfg.blackLast ? "Clearance: pot every ball (black last) within {n} shots." : "Clearance: pot every ball within {n} shots.", { n: cfg.shotLimit })
-        : T(cfg.blackLast ? "Clearance: pot every ball (black last)." : "Clearance: pot every ball.");
-    const duration = cfg.ruleset === "eightball" ? T("5–10 minutes") : (cfg.shotLimit || 8) <= 6 ? T("1–2 minutes") : T("2–4 minutes");
+        : T(cfg.blackLast ? "Clearance: pot every ball (black last)." : "Clearance: pot every ball."));
+    const duration = pendingMode.final ? T("10–30 minutes") : cfg.ruleset === "eightball" || cfg.ruleset === "straight" ? T("5–10 minutes") : (cfg.shotLimit || 8) <= 6 ? T("1–2 minutes") : T("2–4 minutes");
     const ai = cfg.players?.find((p) => p.ai);
-    const players = cfg.ruleset === "eightball" ? (ai ? T("You vs {name}", { name: T(ai.name) }) : T("2 players (hotseat)")) : T("Solo");
+    const players = (cfg.players?.length ?? 0) > 1 ? (ai ? T("You vs {name}", { name: T(ai.name) }) : cfg.players?.some((p) => p.seats) ? T("Team table: {n} players", { n: cfg.players.reduce((n, p) => n + (p.seats?.length ?? 0), 0) }) : T("2 players (hotseat)")) : T("Solo");
     const mech = { undo: true, hint: true, ...(cfg.mechanics ?? {}) };
     const facts: [string, string][] = [
       [T("Rules"), rules], [T("Expected duration"), duration], [T("Players"), players],
@@ -436,13 +479,20 @@ function setupScreen(L: Layout): void {
         }, { style: "setup-fact", width: fw, spacing: 12, align: "start" });
       });
     }, { spacing: 8, width: fw });
-    const intro = cfg.intro ? T(cfg.intro) : cfg.blurb ? T(cfg.blurb) : "";
-    if (intro) para(intro, Math.min(w, 640), "setup-intro", "setup-intro");
+    const intro = cfg.intro ? T(cfg.intro) : cfg.blurb && !cfg.calledOrder ? T(cfg.blurb) : "";
+    const description = ai?.defense
+      ? [intro, T("{name} plays safer once {n} balls from your group are down.", { name: T(ai.name), n: ai.defense.afterPots }), T("A safety makes your next pot harder.")].join(" ")
+      : intro;
+    if (description) para(description, Math.min(w, 640), "setup-intro", "setup-intro");
+    if (pendingMode.final) {
+      para(T("First to two frames. Take turns breaking. Progress saves between frames."), w, "setup-intro", "final-rules");
+      if (pendingMode.resumed) para(finalScore(pendingMode.final), w, "body", "final-resume-score");
+    }
   }, (w) => {
-    flow("setup-actions", [
-      { id: "setup-start", text: T("Start"), style: ["btn", "btn-primary"], act: () => startGame(cfg, pendingMode) },
-      { id: "btn-setup-back", text: T("Back"), act: goBack },
-    ], w);
+    const controls: Btn[] = [{ id: "setup-start", text: pendingMode.resumed ? T("Resume final") : T("Start"), style: ["btn", "btn-primary"], act: () => startGame(cfg, pendingMode) }];
+    if (pendingMode.resumed) controls.push({ id: "setup-new-final", text: T("New final"), act: () => openFinal(null) });
+    controls.push({ id: "btn-setup-back", text: T("Back"), act: goBack });
+    flow("setup-actions", controls, w);
   });
 }
 
@@ -542,7 +592,7 @@ function gameScreen(L: Layout): void {
     right = { x: left ? pad : L.lw - pad - rw, y: areaY + pad, w: rw, h: areaH - 2 * pad };
   } else if (L.phone) {
     const tw = L.lw - 2 * pad;
-    const th = Math.max(80, Math.min(tw * 5 / 8, L.lh * 0.58, areaH - trayH - 3 * pad));
+    const th = Math.max(80, Math.min(tw * 1.9, areaH - trayH - 3 * pad));
     table = { x: pad, y: areaY + pad, w: tw, h: th };
     right = { x: pad, y: table.y + th + pad, w: tw, h: L.lh - (table.y + th + pad) - pad };
   } else {
@@ -580,11 +630,11 @@ function gameScreen(L: Layout): void {
     ui.column("topbar-in", () => {
       const obj = objectiveText(state);
       const turn = turnText(state);
-      const score = `${T("Score {n}", { n: state.score.total })} · ${state.ruleset === "clearance" ? T("Shots left {n}", { n: state.shotsLeft }) : T("Shots {n}", { n: state.shotCount })}`;
+      const score = variantScore(state) || `${T("Score {n}", { n: Math.max(0, state.score.total) })} · ${state.ruleset === "clearance" || state.ruleset === "threeball" ? T("Shots left {n}", { n: state.shotsLeft }) : T("Shots {n}", { n: state.shotCount })}`;
       const railBtn = (): void => { if (drawerMode) button({ id: "btn-rail", text: T("Objective"), style: ["btn", "btn-small"], act: () => toggleDrawer() }); };
       if (L.phone) {
-        ui.row("top-1", () => { railBtn(); ui.spacer(); para(obj, L.lw - 140, "hud-objective", "hud-objective"); }, { width: L.lw - 24, align: "center", spacing: 10 });
-        ui.row("top-2", () => { ui.style(__l10nStyle("hud-player")).id("hud-player").label(turn); ui.spacer(); ui.style(__l10nStyle("hud-score")).id("hud-score").label(score); }, { width: L.lw - 24, align: "center", spacing: 10 });
+        ui.row("top-1", () => { railBtn(); ui.spacer(); para(obj, L.lw - 156, "hud-objective", "hud-objective"); }, { width: L.lw - 40, align: "center", spacing: 10 });
+        ui.row("top-2", () => { ui.style(__l10nStyle("hud-player")).id("hud-player").label(turn); ui.spacer(); ui.style(__l10nStyle("hud-score")).id("hud-score").label(score); }, { width: L.lw - 40, align: "center", spacing: 10 });
       } else {
         ui.row("top-1", () => {
           railBtn();
@@ -593,7 +643,7 @@ function gameScreen(L: Layout): void {
           ui.style(__l10nStyle("hud-player")).id("hud-player").label(turn);
           ui.spacer();
           ui.style(__l10nStyle("hud-score")).id("hud-score").label(score);
-        }, { width: L.lw - 24, align: "center", spacing: 18 });
+        }, { width: L.lw - 40, align: "center", spacing: 18 });
       }
     }, { style: "game-topbar", width: L.lw, spacing: 6, padding: { top: L.shortLand ? 4 : 8, bottom: L.shortLand ? 4 : 8, start: 12, end: 12 } });
   });
@@ -623,12 +673,11 @@ function objectiveRail(state: State, w: number, drawer: boolean): void {
   if (drawer) button({ id: "btn-rail-close", text: T("Close"), style: ["btn", "btn-small"], act: () => toggleDrawer(false) });
   ui.style(__l10nStyle("rail-heading")).label(T("Objective").toUpperCase());
   para(objectiveText(state), w, "body", "rail-objective-text");
-  para(state.ruleset === "clearance"
-    ? T("Shots left: {left} · Taken: {taken}", { left: state.shotsLeft, taken: state.shotCount })
+  para(state.ruleset === "clearance" || state.ruleset === "threeball"
+    ? T("Shots left: {left} · Taken: {taken}", { left: state.shotsLeft, taken: state.checkpoint ? state.checkpoint.shotLimit - state.shotsLeft : state.shotCount })
     : T("Turn {n} · Shots: {shots}", { n: state.turn + 1, shots: state.shotCount }), w, "body", "rail-shots");
   ui.style(__l10nStyle("rail-heading")).label(T("Legal targets").toUpperCase());
   targetChips(state, w);
-  para(T("Table time: {n}s (simulated)", { n: Math.round(state.tick / 240) }), w, "muted", "rail-timer");
 }
 /** The legal-target chips: every object ball as a numbered disc in its colour; a gold ring on legal targets, struck through once potted. */
 function targetChips(state: State, w: number): void {
@@ -731,7 +780,9 @@ function actionRail(L: Layout, state: State, r: Rect): void {
       ui.style(__l10nStyle("muted")).id("power-value").label(`${Math.round(aim.power / 10)}%`);
     }, { spacing: 4, width: bw });
   };
-  const padSize = column ? (L.shortLand ? 96 : 120) : 96;
+  const padSize = column ? (L.shortLand ? 96 : 120) : L.phone ? 72 : 96;
+  // a phone has no keys to badge
+  if (L.phone) for (const b of hudBtns) delete b.kbd;
   const spinBlock = (bw: number): void => {
     ui.column("spin-block", () => {
       ui.style(__l10nStyle("control-label")).label(T("Spin"));
@@ -741,24 +792,31 @@ function actionRail(L: Layout, state: State, r: Rect): void {
   };
   const shootRow = (bw: number): void => {
     if (inHand && placePoint) button({ id: "btn-place", text: T("Place here"), style: ["btn", "btn-primary"], disabled: locked, act: () => { tryPlace(); ui.setFocus(keepsArrows.table); } }, bw);
-    if (!inHand) button({ id: "btn-shoot", text: T("Shoot"), style: ["btn", "btn-primary", "btn-big"], kbd: keyName("shoot"), disabled: !myTurn, act: () => { tryShoot(); ui.setFocus(keepsArrows.table); }, silent: true }, bw);
+    if (!inHand) button({ id: "btn-shoot", text: T("Shoot"), style: ["btn", "btn-primary", "btn-big"], ...(L.phone ? {} : { kbd: keyName("shoot") }), disabled: !myTurn, act: () => { tryShoot(); ui.setFocus(keepsArrows.table); }, silent: true }, bw);
   };
-  const readout = T("Aim: {aim} rad · Power {power}%", { aim: (aim.milli / 1000).toFixed(2), power: Math.round(aim.power / 10) });
+  // a standing instruction while the cue ball is in hand, else the latest message
+  const coach = state.shotCount === 0 && state.cfgId === "j01";
+  const notice = inHand && myTurn ? [tableNoticeText(), T("Ball in hand: drag to move the cue ball, then press Place here.")].filter(Boolean).join(" · ")
+    : tableNoticeText() || (coach ? T("Pull back from the cue ball and release to strike, or drag to aim and press Shoot.") : "");
   const body = (): void => {
     if (lessonEvent && s.getLesson()) para(lessonText(), w - 26, "body", "lesson-banner-text");
   };
   const content = (): void => {
     if (lessonEvent && s.getLesson()) ui.column("lesson-banner", body, { style: "lesson-banner", width: w });
     flow("hud-row", hudBtns, w);
+    if (L.phone && !inHand) {
+      // a thumb hides what it points at: small steps turn the cue without touching the table
+      const nudge = (id: string, text: string, d: number): Btn => ({ id, text, style: ["btn", "btn-small"], disabled: !myTurn, act: () => aimBy(d) });
+      flow("nudge-row", [nudge("btn-nudge-left", "‹ " + T("Fine aim"), 3), nudge("btn-nudge-right", T("Fine aim") + " ›", -3)], w);
+    }
     if (column) {
       powerBlock(w);
       spinBlock(w);
-      para(readout, w, "muted", "aim-readout");
     } else {
       const half = (w - 16) / 2;
       ui.row("controls-row", () => { powerBlock(half); spinBlock(half); }, { spacing: 16, align: "start", width: w });
-      para(readout, w, "muted", "aim-readout");
     }
+    if (notice) para(notice, w, "hud-player", "table-notice");
   };
   if (column) {
     // the Place / Shoot button pinned to the rail's bottom; the rest scrolls on short windows
@@ -824,10 +882,24 @@ function pauseCard(L: Layout): void {
     }, { spacing: 8, width: w });
   });
 }
+/** Journey, challenge, daily and ladder ids name a fixed table, so a best score there means something. */
+const FIXED_TABLE = /^(j\d|daily-|ld-|sprint-|black-|sharp|marathon|crowded-|checkpoint-)/;
 function resultsCard(L: Layout): void {
   const R = app.results;
   if (!R) return;
-  const { r, newAch } = R;
+  const { r, newAch, final } = R;
+  if (final) {
+    overlayCard("results", L, (w) => {
+      h2(finalHeadline(final, r), "res-headline");
+      para(finalScore(final), w, "body", "final-score");
+    }, (w) => {
+      const primary: Btn = finalFinished(final)
+        ? { id: "btn-new-final", text: T("New final"), style: ["btn", "btn-primary"], act: () => openFinal(null) }
+        : { id: "btn-next-frame", text: T("Next frame"), style: ["btn", "btn-primary"], act: () => nextFinalFrame(final) };
+      flow("res-actions", [primary, { id: "btn-results-home", text: T("Home"), style: ["btn", "btn-ghost"], act: quitToHome }], w);
+    });
+    return;
+  }
   const c = colors();
   const showArt = r.youWon && L.lh >= 560;
   overlayCard("results", L, (w) => {
@@ -845,10 +917,13 @@ function resultsCard(L: Layout): void {
       ui.row("bd-total", () => {
         ui.style(__l10nStyle("total-row")).label(T("Total"));
         ui.spacer();
-        ui.style(__l10nStyle("total-row")).id("res-total").label(String(r.score.total));
+        ui.style(__l10nStyle("total-row")).id("res-total").label(String(Math.max(0, r.score.total)));
       }, { width: w, align: "center", padding: { top: 4 } });
     }, { spacing: 4, width: w });
-    para(T("{shots} shots · {pots} pots · {fouls} fouls · {secs}s simulated", { shots: r.shots, pots: r.pots, fouls: r.fouls, secs: Math.round(r.elapsedTicks / 240) }), w, "muted", "res-detail");
+    para(T("{shots} shots · {pots} pots · {fouls} fouls", { shots: r.shots, pots: r.pots, fouls: r.fouls }), w, "muted", "res-detail");
+    if (r.hinted && r.youWon && r.stars > 0) para(T("Hint used: clear without it for the third star."), w, "muted", "res-hinted");
+    const best = platform.save().journeyStars["pb:" + r.cfgId] ?? 0;
+    if (FIXED_TABLE.test(r.cfgId) && best > 0) para(T("Best on this table: {n}", { n: best }), w, "achievement", "res-best");
     for (const key of newAch) {
       const a = Content.ACHIEVEMENTS.find((x) => x.key === key);
       ui.row(`ach-${key}`, () => {

@@ -52,6 +52,24 @@
     if (i === 0) return true;
     return (save.journeyStars[Content.JOURNEY[i - 1].id] || 0) > 0;
   }
+  /** Ladder frame (room 1..5, round 1..3) won. */
+  function ladderWon(save, room, round) { return (save.journeyStars['ld:ld-' + room + '-' + round] || 0) > 0; }
+  /** Ladder room open once the room below has all three frames won. */
+  function ladderRoomOpen(save, room) { return room <= 1 || ladderWon(save, room - 1, 3) && ladderWon(save, room - 1, 2) && ladderWon(save, room - 1, 1); }
+  /** A round is open once the earlier rounds of its room are won. */
+  function ladderRoundOpen(save, room, round) {
+    if (!ladderRoomOpen(save, room)) return false;
+    for (var i = 1; i < round; i++) if (!ladderWon(save, room, i)) return false;
+    return true;
+  }
+  /** Highest open room. */
+  function ladderTopRoom(save) {
+    var r = 1;
+    while (r < Content.LADDER_ROOMS && ladderRoomOpen(save, r + 1)) r++;
+    return r;
+  }
+  /** Rounds of today's bracket won (0..3). */
+  function bracketWon(save, date) { return Math.min(3, save.journeyStars['ld:daily-' + date] || 0); }
   /** Play's stage: the first unlocked stage without a star, else the last. */
   function playStageIndex(save) {
     for (var i = 0; i < Content.JOURNEY.length; i++) {
@@ -62,7 +80,7 @@
   /** The home line's numbers: journey stages with a star, their stars, career pots. */
   function summary(save) {
     var stars = 0, done = 0;
-    Object.keys(save.journeyStars).forEach(function (k) { if (k.indexOf('ch:') !== 0) stars += save.journeyStars[k]; });
+    Object.keys(save.journeyStars).forEach(function (k) { if (k.indexOf('ch:') !== 0 && k.indexOf('ld:') !== 0 && k.indexOf('pb:') !== 0) stars += save.journeyStars[k]; });
     Content.JOURNEY.forEach(function (j) { if ((save.journeyStars[j.id] || 0) > 0) done++; });
     return { done: done, stars: stars, pots: save.careerPots };
   }
@@ -76,12 +94,19 @@
   function record(save, r, lessonId, nowIso) {
     var before = Object.assign({}, save.achievements);
     save.careerPots += r.pots;
+    var pbKey = 'pb:' + r.cfgId;
+    if (r.youWon && !r.hinted && r.score.total > (save.journeyStars[pbKey] || 0)) save.journeyStars[pbKey] = r.score.total;
     if (r.kind === 'journey') {
       if (r.stars > (save.journeyStars[r.cfgId] || 0)) save.journeyStars[r.cfgId] = r.stars;
     }
     if (r.kind === 'challenge') {
       var k = 'ch:' + r.cfgId;
       if (r.stars > (save.journeyStars[k] || 0)) save.journeyStars[k] = r.stars;
+    }
+    if (r.kind === 'ladder' && r.youWon) {
+      var lk = 'ld:' + r.cfgId, m = /^ld-daily-(\d{4}-\d{2}-\d{2})-(\d)$/.exec(r.cfgId);
+      if (m) { lk = 'ld:daily-' + m[1]; save.journeyStars[lk] = Math.max(save.journeyStars[lk] || 0, +m[2]); }
+      else save.journeyStars[lk] = 1;
     }
     if (r.kind === 'learn' && lessonId) save.lessonsDone[lessonId] = true;
     if (r.kind === 'daily') {
@@ -99,9 +124,11 @@
     return Object.keys(save.achievements).filter(function (key) { return save.achievements[key] && !before[key]; });
   }
 
-  /** Whether a finished game posts to the leaderboard: not lessons, not hotseat. */
+  /** Whether a finished game posts to the leaderboard. */
   function ranksOnBoard(cfg) {
-    if (!cfg || cfg.kind === 'learn') return false;
+    if (!cfg || cfg.kind === 'learn' || cfg.kind === 'final' || cfg.kind === 'ladder' || cfg.calledOrder) return false;
+    if (cfg.ruleset && cfg.ruleset !== 'eightball' && cfg.ruleset !== 'clearance') return false;
+    if (cfg.players && cfg.players.some(function (p) { return p.defense; })) return false;
     var hotseat = !!(cfg.players && cfg.players.length > 1 && !cfg.players.some(function (p) { return p.ai; }));
     return !hotseat;
   }
@@ -136,6 +163,7 @@
   return {
     SAVE_VERSION: SAVE_VERSION, LEGACY_KEYS: LEGACY_KEYS, GAME_SETTINGS: GAME_SETTINGS,
     blankSave: blankSave, checksumDoc: checksumDoc, seal: seal, parseSave: parseSave, merge: merge, same: same,
+    ladderWon: ladderWon, ladderRoomOpen: ladderRoomOpen, ladderRoundOpen: ladderRoundOpen, ladderTopRoom: ladderTopRoom, bracketWon: bracketWon,
     journeyUnlocked: journeyUnlocked, playStageIndex: playStageIndex, summary: summary, record: record,
     ranksOnBoard: ranksOnBoard, checkSetting: checkSetting, gameSettingsFrom: gameSettingsFrom
   };

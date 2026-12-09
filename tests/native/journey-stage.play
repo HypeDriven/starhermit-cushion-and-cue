@@ -13,7 +13,7 @@ frames 30
 key KeyH 1
 frames 2
 key Enter 1
-frames 113
+frames 120
 expect Score 100 ·
 key KeyH 1
 frames 2
@@ -23,34 +23,45 @@ key ArrowUp 1
 frames 2
 key ArrowUp 1
 frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
+key ArrowUp 1
+frames 2
 key Enter 1
-frames 141
-expect Score 200 ·
-key KeyH 1
-frames 2
-key ArrowUp 1
-frames 2
-key ArrowUp 1
-frames 2
-key ArrowUp 1
-frames 2
-key ArrowUp 1
-frames 2
-key ArrowUp 1
-frames 2
-key ArrowUp 1
-frames 2
-key ArrowUp 1
-frames 2
-key ArrowUp 1
-frames 2
-key ArrowUp 1
-frames 2
-key Enter 1
-frames 260
+frames 178
 until 300 Table clear!
 frames 30
-expect =900
+expect =950
 expect Achievement: First Clear
 save journey-results
 click =Next
@@ -63,17 +74,17 @@ frames 30
 key KeyH 1
 frames 2
 key Enter 1
-frames 167
+frames 207
 expect Score 100 ·
 key KeyH 1
 frames 2
 key Enter 1
-frames 171
+frames 118
 expect Score 200 ·
 key KeyH 1
 frames 2
 key Enter 1
-frames 151
+frames 234
 until 300 Table clear!
 frames 30
 expect =900

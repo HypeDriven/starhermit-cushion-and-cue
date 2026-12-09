@@ -468,7 +468,11 @@ function placeBall(v: BallView, x: number, y: number, visible: boolean): void {
   if (!visible) v.ring.visible = false;
   if (v.blob) v.blob.visible = visible;
   if (!visible) return;
-  v.mesh.position.set(x, TABLE_TOP + TB.R, -y);
+  // balls are drawn a little over size so they read on small screens; the physics is unchanged
+  const size = upright ? 1.3 : 1.15;
+  v.mesh.scale.set(size, size, size);
+  v.ring.scale.set(size, size, size);
+  v.mesh.position.set(x, TABLE_TOP + TB.R * size, -y);
   v.ring.position.set(x, TABLE_TOP + 0.002, -y);
   if (v.blob) v.blob.position.set(x + 0.004, TABLE_TOP + 0.0015, -y + 0.004);
 }
@@ -528,7 +532,15 @@ ghost.rotation.x = -PI / 2;
 ghost.visible = false;
 ghost.noAO = true;
 scene.add(ghost);
-const placeGhost = new Mesh(new SphereGeometry(TB.R, 24, 18), new MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: 0.45 }));
+// the object ball's line off the first contact, drawn on assisted tables
+const objPos = new Float32Array(6);
+const objGeo = new BufferGeometry();
+objGeo.setAttribute("position", new BufferAttribute(objPos, 3));
+const objLine = new Line(objGeo, new LineBasicMaterial({ color: 0xffb347, transparent: true, opacity: 0.95, toneMapped: false }));
+objLine.visible = false;
+objLine.frustumCulled = false;
+scene.add(objLine);
+const placeGhost = new Mesh(new SphereGeometry(TB.R, 24, 18), new MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: 0.85 }));
 placeGhost.visible = false;
 scene.add(placeGhost);
 function cueMaterial(): Material {
@@ -695,10 +707,10 @@ export function pocketBurst(pocket: number): void {
 }
 export function setLegalTargets(nums: readonly number[]): void { legal = new Set(nums); }
 /** The aim guide, ghost ring, cue stick and pocket glow for an aim (null hides them). */
-export function setAim(state: State | null, angleMilli: number | null): void {
+export function setAim(state: State | null, angleMilli: number | null, assist = false, power = 450): void {
   const cue = state?.balls[0];
   if (!state || angleMilli == null || !cue || cue.potted) {
-    aimLine.visible = false; ghost.visible = false; cueStick.visible = false;
+    aimLine.visible = false; objLine.visible = false; ghost.visible = false; cueStick.visible = false;
     for (const pv of pocketViews) pv.glow.visible = false;
     return;
   }
@@ -714,13 +726,23 @@ export function setAim(state: State | null, angleMilli: number | null): void {
     ghost.position.set(prev.x, TABLE_TOP + 0.003, -prev.y);
     ghost.visible = true;
   } else ghost.visible = false;
+  let tx = ex, ty = ey;
+  const hit = assist && prev && prev.ball != null ? state.balls.find((b) => b.n === prev.ball) : undefined;
+  if (hit) {
+    const d = Math.hypot(hit.x - ex, hit.y - ey) || 1;
+    tx = hit.x + ((hit.x - ex) / d) * 0.4; ty = hit.y + ((hit.y - ey) / d) * 0.4;
+    objPos.set([hit.x, TABLE_TOP + TB.R, -hit.y, tx, TABLE_TOP + TB.R, -ty]);
+    (objGeo.getAttribute("position") as BufferAttribute).needsUpdate = true;
+  }
+  objLine.visible = !!hit;
   // cue stick behind the cue ball, opposite the aim direction
   cueStick.rotation.set(0.06, a, PI / 2);
-  cueStick.position.set(cue.x - dx * 0.62, TABLE_TOP + TB.R + 0.05, -cue.y + dy * 0.62);
+  const back = 0.58 + (power / 1000) * 0.2; // drawn further back the harder the strike
+  cueStick.position.set(cue.x - dx * back, TABLE_TOP + TB.R + 0.05, -cue.y + dy * back);
   cueStick.visible = true;
   // pocket glow near the aim end point
   for (const pv of pocketViews) {
-    const ddx = pv.pocket.x - ex, ddy = pv.pocket.y - ey;
+    const ddx = pv.pocket.x - tx, ddy = pv.pocket.y - ty;
     const on = ddx * ddx + ddy * ddy < 0.16;
     (pv.glow.material as MeshBasicMaterial).opacity = on ? 0.85 : 0;
     pv.glow.visible = on;
@@ -728,6 +750,9 @@ export function setAim(state: State | null, angleMilli: number | null): void {
 }
 /** The ghost cue ball for ball in hand (null hides it). */
 export function setPlacementGhost(x: number | null, y = 0): void {
+  // one cue ball on the cloth: the real one hides while its new spot is chosen
+  const cue = ballViews.get(0);
+  if (cue && x != null) { cue.mesh.visible = false; cue.ring.visible = false; if (cue.blob) cue.blob.visible = false; }
   if (x == null) { placeGhost.visible = false; return; }
   placeGhost.visible = true;
   placeGhost.position.set(x, TABLE_TOP + TB.R, -y);
@@ -748,7 +773,8 @@ export function setView(rect: { x: number; y: number; w: number; h: number } | n
   if (same) return;
   view = { ...rect };
   windowSize = { w: winW, h: winH };
-  fitCamera(rect.w / rect.h);
+  fitCamera(rect.w / rect.h, winH > winW && rect.w / rect.h < 1.35);
+  if (lastState) for (const b of lastState.balls) { const v = ballViews.get(b.n); if (v && v.mesh.visible) placeBall(v, v.mesh.position.x, -v.mesh.position.z, true); }
   camera.aspect = rect.w / rect.h;
   camera.updateProjectionMatrix();
   camera.setViewOffset(rect.w, rect.h, -rect.x, -rect.y, winW, winH);
@@ -757,12 +783,16 @@ export function setView(rect: { x: number; y: number; w: number; h: number } | n
 // ±0.94 of the view: a fixed height cropped the ends of the table on square
 // and portrait views, hiding balls and four of the six pockets. Projected by
 // hand for the view's aspect (the window's differs while the offset is set).
-function fitCamera(aspect: number): void {
-  const wx = TB.PLAY_W / 2 + 0.13, wz = TB.PLAY_H / 2 + 0.13;
+function fitCamera(aspect: number, portrait: boolean): void {
+  // A portrait view looks down the table's length, so it stands upright and fills a phone screen.
+  upright = portrait || aspect < 1;
+  const edge = upright ? 0.09 : 0.13, fill = upright ? 0.99 : 0.94;
+  const lx = TB.PLAY_W / 2 + edge, lz = TB.PLAY_H / 2 + edge;
+  const wx = upright ? lz : lx, wz = upright ? lx : lz;
   const corners: [number, number][] = [[-wx, -wz], [wx, -wz], [-wx, wz], [wx, wz]];
   const tanH = Math.tan((camera.fov * PI) / 360);
   for (let i = 0; i < 10; i++) {
-    const py = CAM.y * camScale, pz = CAM.z * camScale;
+    const py = CAM.y * camScale, pz = CAM.z * camScale * tilt();
     // forward f (to the look-at point), right r = f × up, up u = r × f
     let fx = 0, fy = -py, fz = -0.08 - pz;
     const fl = Math.hypot(fx, fy, fz); fx /= fl; fy /= fl; fz /= fl;
@@ -775,11 +805,18 @@ function fitCamera(aspect: number): void {
       const vx = dx * rx + dz * rz, vy = dx * ux + dy * uy + dz * uz;
       m = Math.max(m, Math.abs(vx / (vz * tanH * aspect)), Math.abs(vy / (vz * tanH)));
     }
-    if (Math.abs(m - 0.94) < 0.01) break;
-    camScale = clamp(camScale * (m / 0.94), 0.5, 6);
+    if (Math.abs(m - fill) < 0.01) break;
+    camScale = clamp(camScale * (m / fill), 0.5, 6);
   }
-  camera.position.set(0, CAM.y * camScale, CAM.z * camScale);
-  camera.lookAt(0, 0, -0.08);
+  placeCamera(0, CAM.y * camScale, CAM.z * camScale);
+}
+let upright = false;
+/** An upright table is seen nearly from above: less foreshortening, bigger balls on a phone. */
+const tilt = (): number => (upright ? 0.15 : 1);
+/** The camera at (side, height, back) of the view, which an upright table turns a quarter round. */
+function placeCamera(side: number, y: number, back: number): void {
+  if (upright) { camera.position.set(-back * tilt(), y, side); camera.lookAt(0.08, 0, 0); }
+  else { camera.position.set(side, y, back); camera.lookAt(0, 0, -0.08); }
 }
 const raycaster = new Raycaster();
 /** A window pixel onto the cloth plane, in table metres (y up the screen), or null. */
@@ -830,11 +867,9 @@ export function update(dtIn: number): void {
   if (shake > 0 && !motionOff()) {
     shake = Math.max(0, shake - dt * 2.5);
     const s = shake * 0.02;
-    camera.position.set((Math.random() - 0.5) * s, camY + (Math.random() - 0.5) * s, camZ);
-    camera.lookAt(0, 0, -0.08);
-  } else if (camera.position.y !== camY || camera.position.x !== 0) {
-    camera.position.set(0, camY, camZ);
-    camera.lookAt(0, 0, -0.08);
+    placeCamera((Math.random() - 0.5) * s, camY + (Math.random() - 0.5) * s, camZ);
+  } else if (camera.position.y !== camY || (upright ? camera.position.z : camera.position.x) !== 0) {
+    placeCamera(0, camY, camZ);
   }
 }
 /** The tick of the state the table shows (a shot's trace starts there). */

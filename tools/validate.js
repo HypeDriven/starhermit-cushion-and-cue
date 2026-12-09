@@ -76,7 +76,7 @@ if (star.launch) {
 console.log('\n-- journey (36) --');
 for (const j of Content.JOURNEY) checkLayout(j);
 
-console.log('\n-- challenges (5) --');
+console.log('\n-- challenges (' + Content.CHALLENGES.length + ') --');
 for (const c of Content.CHALLENGES) checkLayout(c);
 
 console.log('\n-- lessons (6) --');
@@ -88,7 +88,7 @@ for (const l of Content.LESSONS) {
   });
 }
 
-console.log('\n-- practice presets (7) --');
+console.log('\n-- practice presets (' + Content.PRACTICE.length + ') --');
 for (const p of Content.PRACTICE) {
   checkLayout(Content.practiceConfig(p.id, 12345));
 }
