@@ -12,7 +12,7 @@
     "metadataSource": "starhermit.txt",
     "createdAt": "2026-09-01T07:00:59.893422+00:00",
     "coverArtSource": "manifest",
-    "coverArtUpdatedAt": "2026-12-17T14:08:36.695117+00:00",
+    "coverArtUpdatedAt": "2026-12-18T17:27:41.913241+00:00",
     "submittedByUserId": "2712e04e-461b-4d23-81ae-e40b429128a8",
     "submittedByUsername": "starhermit",
     "hosting": {
@@ -22,9 +22,9 @@
       "pinnedCommitSha": null,
       "deployedCommitSha": null,
       "deployError": null,
-      "deployedAt": "2026-12-17T14:08:36.683977+00:00",
+      "deployedAt": "2026-12-18T17:27:41.899322+00:00",
       "externalLaunchUrl": null,
-      "engineVersion": "1.71.0",
+      "engineVersion": "1.72.0",
       "deployWarning": null
     },
     "description": "Aim with power and spin to clear pool-table challenges or take on the house in a game of 8-ball.",
@@ -36,10 +36,10 @@
     "links": [],
     "isDisabled": false
   },
-  "publishedAt": "2026-12-17T14:08:36.807Z",
-  "sourceCommit": "a0e908a8d1da09d305ceaf148d61f8e7050ac93c",
-  "bytesReceived": 3266240,
-  "archiveSha256": "55b9a95af6d4b5d7c97cd7a28a97eb5a3f0876825a0b88ebd751126f41d9075a",
+  "publishedAt": "2026-12-18T17:27:42.033Z",
+  "sourceCommit": "0fe81e58b6b81850f9445c76ff0f9298d90cfb54",
+  "bytesReceived": 3265780,
+  "archiveSha256": "b8a65c35e50eaf3ce3234107dac74ad6ea92295fbc914ecf286c7acbd1456780",
   "indexSha256": "20181e5fccf6a98c81b489aea80f488c308d592a76ba685ee0313d555a61229a",
   "result": {
     "staged": false,
@@ -48,10 +48,10 @@
     "clientPublished": true,
     "serverImageLoaded": false,
     "imageDigest": null,
-    "bytesReceived": 3266240,
+    "bytesReceived": 3265780,
     "mode": "replace",
     "filesRemoved": 0,
-    "engineVersion": "1.71.0",
+    "engineVersion": "1.72.0",
     "deployWarning": null
   },
   "liveVerification": {
